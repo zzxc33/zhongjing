@@ -47,8 +47,7 @@ music-recommendation/
 ├── src/main/resources/
 │   ├── templates/           # Thymeleaf 模板（14 个 + fragments）
 │   ├── static/              # CSS / JS / images
-│   ├── schema.sql           # 数据库初始化 DDL
-│   ├── data.sql             # 种子数据（70 首歌 + 用户 + 初始交互）
+│   ├── schema.sql           # 建表 DDL + 种子歌曲（INSERT IGNORE）
 │   └── application.yml
 └── pom.xml
 
@@ -86,7 +85,7 @@ CREATE DATABASE IF NOT EXISTS music_recommendation
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-项目启动时会自动执行 `schema.sql` + `data.sql`，建表并插入 70 首歌和 4 个初始用户。
+项目启动时会自动执行 `schema.sql`，建表并通过 `INSERT IGNORE` 写入 143 首种子歌曲；默认账号与 6 个种子歌单由 `DataInitializer` 创建（已存在则跳过）。
 
 ### 3. 启动后端
 
@@ -109,10 +108,10 @@ mvn spring-boot:run
 
 | 用户名 | 密码 | 角色 | 说明 |
 |---|---|---|---|
-| admin | 123456 | ROLE_ADMIN | 管理后台 |
-| user | 123456 | ROLE_USER | 普通用户 |
+| admin | admin123 | ROLE_ADMIN | 管理后台 |
+| user | user123 | ROLE_USER | 普通用户 |
 
-> data.sql 里造的新用户（user05 ~ user25）密码也是 `123456`。
+> 账号由 `DataInitializer` 在首次启动时创建，密码经 BCrypt 加密写入 `users` 表。
 
 ### 5. 小程序端（可选）
 
