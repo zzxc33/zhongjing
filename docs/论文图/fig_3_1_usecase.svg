@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780">
+<rect x="0" y="0" width="1200" height="780" fill="#ffffff"/>
+<rect x="330" y="60" width="540" height="660" fill="none" stroke="#000" stroke-width="1.6" stroke-dasharray="8,5"/>
+<text x="600" y="92" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="20" font-weight="bold" text-anchor="middle" fill="#000">智能音乐播放平台</text>
+<circle cx="150" cy="350" r="15" fill="none" stroke="#000" stroke-width="1.8"/>
+<line x1="150" y1="365" x2="150" y2="402" stroke="#000" stroke-width="1.8"/>
+<line x1="126" y1="375" x2="174" y2="375" stroke="#000" stroke-width="1.8"/>
+<line x1="150" y1="402" x2="130" y2="434" stroke="#000" stroke-width="1.8"/>
+<line x1="150" y1="402" x2="170" y2="434" stroke="#000" stroke-width="1.8"/>
+<text x="150" y="462" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="19" font-weight="bold" text-anchor="middle" fill="#000">普通用户</text>
+<circle cx="1050" cy="350" r="15" fill="none" stroke="#000" stroke-width="1.8"/>
+<line x1="1050" y1="365" x2="1050" y2="402" stroke="#000" stroke-width="1.8"/>
+<line x1="1026" y1="375" x2="1074" y2="375" stroke="#000" stroke-width="1.8"/>
+<line x1="1050" y1="402" x2="1030" y2="434" stroke="#000" stroke-width="1.8"/>
+<line x1="1050" y1="402" x2="1070" y2="434" stroke="#000" stroke-width="1.8"/>
+<text x="1050" y="462" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="19" font-weight="bold" text-anchor="middle" fill="#000">管理员</text>
+<ellipse cx="470" cy="142" rx="128" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="470" y="147" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">注册与登录</text>
+<line x1="176" y1="420" x2="348" y2="142" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="470" cy="230" rx="128" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="470" y="235" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">浏览与搜索歌曲</text>
+<line x1="176" y1="420" x2="348" y2="230" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="470" cy="318" rx="128" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="470" y="323" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">播放歌曲</text>
+<line x1="176" y1="420" x2="348" y2="318" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="470" cy="406" rx="128" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="470" y="411" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">点赞歌曲</text>
+<line x1="176" y1="420" x2="348" y2="406" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="470" cy="494" rx="128" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="470" y="499" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">管理个人歌单</text>
+<line x1="176" y1="420" x2="348" y2="494" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="470" cy="582" rx="128" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="470" y="587" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">评论互动</text>
+<line x1="176" y1="420" x2="348" y2="582" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="470" cy="670" rx="128" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="470" y="675" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">查看个性化推荐</text>
+<line x1="176" y1="420" x2="348" y2="670" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="730" cy="244" rx="118" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="730" y="249" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">管理歌曲与用户</text>
+<line x1="1024" y1="420" x2="842" y2="244" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="730" cy="428" rx="118" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="730" y="433" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">查看推荐诊断</text>
+<line x1="1024" y1="420" x2="842" y2="428" stroke="#000" stroke-width="1.1"/>
+<ellipse cx="730" cy="612" rx="118" ry="30" fill="#f7f7f7" stroke="#000" stroke-width="1.4"/>
+<text x="730" y="617" font-family="'SimSun','宋体','Microsoft YaHei',serif" font-size="18" font-weight="normal" text-anchor="middle" fill="#000">执行离线评估</text>
+<line x1="1024" y1="420" x2="842" y2="612" stroke="#000" stroke-width="1.1"/>
+</svg>
