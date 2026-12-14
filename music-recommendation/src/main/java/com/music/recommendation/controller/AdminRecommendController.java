@@ -35,8 +35,11 @@ import java.util.stream.Collectors;
  *   GET /admin/api/recommend/stats
  *     全局统计（交互数/活跃用户/冷启动用户）
  *
- *   GET /admin/api/recommend/evaluate
- *     离线评估（Precision/Recall/NDCG）
+ *   POST /admin/api/recommend/evaluate
+ *     离线评估（时间切分 + 纯 ItemCF 对照，Precision/Recall/NDCG）
+ *
+ *   POST /admin/api/recommend/evaluate/cold-start
+ *     冷启动模拟评估（最早 3 条训练）
  */
 @RestController
 @RequestMapping("/admin/api/recommend")
@@ -269,43 +272,42 @@ public class AdminRecommendController {
     // ============================================
 
     /**
-     * 执行完整的离线评估，返回三种算法的 Precision@K / Recall@K / NDCG@K
+     * 执行完整的离线评估（时间切分，每用户留最后 20% 交互作测试集）。
+     * 使用 POST：该操作会临时删除测试交互，虽然事务结束会回滚，但不应该被 GET 预取或缓存。
      */
-    @GetMapping("/evaluate")
+    @PostMapping("/evaluate")
     public ApiResponse<Map<String, Object>> evaluate() {
-        long start = System.currentTimeMillis();
-
-        List<RecommendationEvaluator.EvalResult> results = evaluator.evaluateAll();
-
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("timestamp", new Date().toString());
-        response.put("method", "Hold-Out (20% 留作测试集)");
-        response.put("algorithms", results.stream()
-                .map(RecommendationEvaluator.EvalResult::toMap)
-                .collect(Collectors.toList()));
-        response.put("totalMs", System.currentTimeMillis() - start);
-
-        return ApiResponse.ok(response);
+        RecommendationEvaluator.EvaluationReport report = evaluator.evaluateAll();
+        return buildEvalResponse(report,
+                "Time-based Hold-Out (每用户按 last_played_at 留最后 20% 交互作测试集, n="
+                        + report.testUsers + ")");
     }
 
     /**
-     * 冷启动模拟评估：从活跃用户中每人只留 3 条交互做训练，其余做 ground truth
-     * 用于验证混合推荐在冷启动场景下是否优于单一 CF
+     * 冷启动模拟评估：每个活跃用户只保留最早 3 条交互做训练，其余做 ground truth。
+     * 用于验证混合推荐在冷启动场景下是否优于单一 CF。
      */
-    @GetMapping("/evaluate/cold-start")
+    @PostMapping("/evaluate/cold-start")
     public ApiResponse<Map<String, Object>> evaluateColdStart() {
-        long start = System.currentTimeMillis();
+        RecommendationEvaluator.EvaluationReport report = evaluator.evaluateColdStart();
+        return buildEvalResponse(report,
+                "Cold-Start Simulation (保留最早 3 条交互训练, ground truth 上限 5, n="
+                        + report.testUsers + ")");
+    }
 
-        List<RecommendationEvaluator.EvalResult> results = evaluator.evaluateColdStart();
-
+    private ApiResponse<Map<String, Object>> buildEvalResponse(
+            RecommendationEvaluator.EvaluationReport report, String method) {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("timestamp", new Date().toString());
-        response.put("method", "Cold-Start Simulation (保留 3 条交互训练, 其余做 ground truth, cap=20)");
-        response.put("algorithms", results.stream()
+        response.put("method", method);
+        response.put("splitMode", report.splitMode);
+        response.put("vectorAvailable", report.vectorAvailable);
+        response.put("pureItemCf", report.pureItemCf);
+        response.put("testUsers", report.testUsers);
+        response.put("algorithms", report.algorithms.stream()
                 .map(RecommendationEvaluator.EvalResult::toMap)
                 .collect(Collectors.toList()));
-        response.put("totalMs", System.currentTimeMillis() - start);
-
+        response.put("totalMs", report.durationMs);
         return ApiResponse.ok(response);
     }
 }

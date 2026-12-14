@@ -60,6 +60,14 @@ public interface UserSongInteractionRepository extends JpaRepository<UserSongInt
     @Query("SELECT u FROM UserSongInteraction u WHERE u.songId IN :songIds")
     List<UserSongInteraction> findBySongIdIn(@Param("songIds") Collection<Long> songIds);
 
+    /**
+     * 按主键批量删除交互记录（评估时临时移除测试集用）
+     * clearAutomatically = true 确保删除后同一事务内的后续查询看不到旧实体
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM UserSongInteraction u WHERE u.id IN :ids")
+    int deleteByIdIn(@Param("ids") Collection<Long> ids);
+
     /** 精确计算喜欢/交互过某首歌的独立用户数（物品协同过滤算余弦相似度用） */
     @Query("SELECT COUNT(DISTINCT u.userId) FROM UserSongInteraction u WHERE u.songId = :songId")
     long countDistinctUsersBySongId(@Param("songId") Long songId);
@@ -72,6 +80,17 @@ public interface UserSongInteractionRepository extends JpaRepository<UserSongInt
     @Query("SELECT MAX(GREATEST(COALESCE(u.lastPlayedAt, u.createdAt), COALESCE(u.likedAt, u.createdAt))) " +
            "FROM UserSongInteraction u WHERE u.userId = :userId")
     Optional<java.time.LocalDateTime> findLastInteractionTime(@Param("userId") Long userId);
+
+    /**
+     * ALS 模型指纹：交互总数 + 点赞数 + 最近一次交互时间。
+     * 任意一项变化都说明用户-歌曲矩阵可能变了，模型需要重训。
+     * 返回 [count, likedCount, maxInteractionTime]
+     */
+    @Query(value = "SELECT COUNT(*), " +
+                   "COALESCE(SUM(CASE WHEN is_liked = 1 THEN 1 ELSE 0 END), 0), " +
+                   "MAX(GREATEST(COALESCE(last_played_at, created_at), COALESCE(liked_at, created_at))) " +
+                   "FROM user_song_interactions", nativeQuery = true)
+    Object[] fetchModelFingerprint();
 
     /**
      * 原子递增用户-歌曲交互的播放计数，同时更新 last_played_at

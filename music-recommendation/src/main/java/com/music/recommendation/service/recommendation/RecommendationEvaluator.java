@@ -6,55 +6,73 @@ import com.music.recommendation.repository.UserSongInteractionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
+import java.time.LocalDateTime;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
  * 推荐系统离线评估器
  *
- * 评估方法：留出法（Hold-Out）
- *   对每个有交互的活跃用户，随机隐去 20% 的交互作为测试集（ground truth），
- *   剩余 80% 作为训练集。用训练集生成推荐，然后对比测试集计算指标。
+ * 当前评估协议（v2）：
+ *   1. 活跃用户：按 last_played_at（缺失时回退 liked_at/created_at）升序排序，
+ *      每个用户留最后 20% 的交互作为测试集，其余作为训练集（时间切分，避免随机切分泄漏未来行为）。
+ *   2. 冷启动模拟：每个交互数 ≥ 10 的用户只保留最早 3 条交互作为训练集，
+ *      其余交互中取最早 5 条作为 ground truth，剩余全部移出训练集。
+ *   3. 评估过程在单个事务内完成，结束时强制 rollback，不向线上库提交任何删改。
+ *   4. 输出纯 ItemCF 对照行，避免再把 UserCF+ItemCF 的混合结果标成 ItemCF。
  *
- * 评估指标：
- *   - Precision@K  推荐前 K 首中，用户实际听过的比例（查准率）
- *   - Recall@K     用户实际听过的歌中，被推荐出来的比例（查全率）
- *   - NDCG@K       考虑排序位置的归一化折损累积增益（排序质量）
- *
- * 注意：评估时为了不污染线上数据，使用内存中的训练集/测试集划分，
- *       推荐算法需要支持"排除已隐去交互"的上下文。
+ * 指标：
+ *   - Precision@K、Recall@K、NDCG@K
  */
 @Service
 public class RecommendationEvaluator {
 
     private static final Logger log = LoggerFactory.getLogger(RecommendationEvaluator.class);
 
-    /** 测试集比例：20% 交互隐去作为 ground truth */
+    /** 测试集比例：按时间排序后留最后 20% 交互作为 ground truth */
     private static final double TEST_RATIO = 0.2;
-    /** 随机种子，保证每次评估结果可复现 */
-    private static final long RANDOM_SEED = 42L;
+    /** 评估时每个算法生成的候选数量 */
+    private static final int EVAL_TOP_K = 20;
+
+    private static final String SPLIT_TIME_HOLDOUT = "TIME_HOLDOUT_LAST_20PCT";
+    private static final String SPLIT_COLD_START = "COLD_START_EARLIEST_3";
+
+    /** 模拟冷启动：每个用户只保留最早 3 条交互做训练 */
+    private static final int SIM_COLD_START_TRAIN_MAX = 3;
+    /** ground truth 上限：5 首，和活跃用户组约 4-6 首的留出量级一致 */
+    private static final int SIM_COLD_START_GT_CAP = 5;
+    /** 只取交互数 ≥ 10 的用户（保证有足够数据"删"出来做 ground truth） */
+    private static final int SIM_COLD_START_MIN_INTERACTIONS = 10;
+    /** 批量删除时每批的 ID 数量，避免 IN 列表过大 */
+    private static final int DELETE_BATCH_SIZE = 500;
 
     private final UserSongInteractionRepository interactionRepository;
     private final CollaborativeRecommender cfRecommender;
     private final AlsRecommender alsRecommender;
     private final ContentBasedRecommender cbRecommender;
     private final HybridRecommenderService hybridRecommender;
+    private final VectorRecommender vectorRecommender;
 
     public RecommendationEvaluator(UserSongInteractionRepository interactionRepository,
                                    CollaborativeRecommender cfRecommender,
                                    AlsRecommender alsRecommender,
                                    ContentBasedRecommender cbRecommender,
-                                   HybridRecommenderService hybridRecommender) {
+                                   HybridRecommenderService hybridRecommender,
+                                   VectorRecommender vectorRecommender) {
         this.interactionRepository = interactionRepository;
         this.cfRecommender = cfRecommender;
         this.alsRecommender = alsRecommender;
         this.cbRecommender = cbRecommender;
         this.hybridRecommender = hybridRecommender;
+        this.vectorRecommender = vectorRecommender;
     }
 
     /**
-     * 评估结果 DTO
+     * 单个算法的评估结果
      */
     public static class EvalResult {
         public String algorithm;
@@ -87,80 +105,174 @@ public class RecommendationEvaluator {
     }
 
     /**
-     * 执行完整评估：对比三种推荐算法
-     *
-     * 方法论（严格防止数据泄漏）：
-     *   1. 对每个测试用户，识别要"隐去"的交互（测试集）
-     *   2. 物理删除这些测试交互 + 立即 flush
-     *   3. 调用推荐算法 → 算法只能看到训练集数据
-     *   4. 比对结果与测试集，计算 Precision/Recall/NDCG
-     *   5. 恢复被删除的测试交互（重新 INSERT）
-     *   6. 对每个算法重复 1~5（因为不同算法推荐结果不同）
-     *
-     * @return 各算法评估结果列表
+     * 一次评估的完整报告：算法指标 + 评估口径元数据
      */
-    public List<EvalResult> evaluateAll() {
-        long start = System.currentTimeMillis();
-
-        // 1. 获取所有活跃用户的交互数据
-        List<UserSongInteraction> allInteractions = interactionRepository.findAll();
-        if (allInteractions.isEmpty()) {
-            log.warn("[Evaluator] 无交互数据，无法评估");
-            return Collections.emptyList();
-        }
-
-        // 2. 按用户分组
-        Map<Long, List<UserSongInteraction>> userInteractions = allInteractions.stream()
-                .collect(Collectors.groupingBy(UserSongInteraction::getUserId));
-
-        // 3. 对每个用户划分训练集/测试集
-        Random random = new Random(RANDOM_SEED);
-        Map<Long, Set<Long>> testSets = new HashMap<>();
-
-        for (Map.Entry<Long, List<UserSongInteraction>> entry : userInteractions.entrySet()) {
-            Long userId = entry.getKey();
-            List<UserSongInteraction> interactions = entry.getValue();
-            if (interactions.size() < 3) continue;
-
-            List<Long> songIds = interactions.stream()
-                    .map(UserSongInteraction::getSongId)
-                    .distinct()
-                    .collect(Collectors.toList());
-            Collections.shuffle(songIds, random);
-
-            int testSize = Math.max(1, (int) (songIds.size() * TEST_RATIO));
-            testSets.put(userId, new HashSet<>(songIds.subList(0, testSize)));
-        }
-
-        if (testSets.isEmpty()) {
-            log.warn("[Evaluator] 没有足够的活跃用户用于评估");
-            return Collections.emptyList();
-        }
-
-        log.info("[Evaluator] 划分完成：{} 个用户，平均每用户隐去 {} 首歌",
-                testSets.size(),
-                testSets.values().stream().mapToInt(Set::size).average().orElse(0));
-
-        // 4. 分别评估四种算法（每个算法独立做删除-推荐-恢复循环）
-        List<EvalResult> results = new ArrayList<>();
-        results.add(evaluateAlgorithm("协同过滤", testSets, uid -> cfRecommender.recommend(uid, 20)));
-        results.add(evaluateAlgorithm("ALS 矩阵分解", testSets, uid -> alsRecommender.recommend(uid, 20)));
-        results.add(evaluateAlgorithm("内容推荐", testSets, uid -> cbRecommender.recommend(uid, 20)));
-        results.add(evaluateAlgorithm("混合推荐", testSets, uid -> hybridRecommender.recommend(uid, 20)));
-
-        long totalMs = System.currentTimeMillis() - start;
-        log.info("[Evaluator] 评估完成，总耗时 {} ms", totalMs);
-
-        return results;
+    public static class EvaluationReport {
+        public String splitMode;
+        public boolean vectorAvailable;
+        public boolean pureItemCf;
+        public int testUsers;
+        public long durationMs;
+        public List<EvalResult> algorithms = new ArrayList<>();
     }
 
     /**
-     * 评估单个算法 — 严格隔离测试集
-     * 对每个测试用户：删除测试交互 → 调用推荐 → 恢复交互 → 计算指标
+     * 活跃用户时间切分评估。
+     *
+     * 事务说明：评估期间删除的测试交互不会提交，方法结束时强制 rollback；
+     * 其他会话在默认隔离级别下看不到未提交删除，线上数据保持不变。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public EvaluationReport evaluateAll() {
+        long start = System.currentTimeMillis();
+        EvaluationReport report = buildReport(SPLIT_TIME_HOLDOUT);
+
+        try {
+            List<UserSongInteraction> allInteractions = interactionRepository.findAll();
+            if (allInteractions.isEmpty()) {
+                log.warn("[Evaluator] 无交互数据，无法评估");
+                report.durationMs = System.currentTimeMillis() - start;
+                return report;
+            }
+
+            Map<Long, List<UserSongInteraction>> userInteractions = groupByUser(allInteractions);
+            Map<Long, Set<Long>> testSets = new LinkedHashMap<>();
+            List<Long> toRemoveIds = new ArrayList<>();
+
+            for (Map.Entry<Long, List<UserSongInteraction>> entry : userInteractions.entrySet()) {
+                List<UserSongInteraction> interactions = entry.getValue();
+                if (interactions.size() < 3) continue;
+
+                HoldoutSplit split = splitTimeHoldout(interactions);
+                if (split.testSongIds.isEmpty()) continue;
+
+                testSets.put(entry.getKey(), split.testSongIds);
+                toRemoveIds.addAll(split.toRemoveIds);
+            }
+
+            if (testSets.isEmpty()) {
+                log.warn("[Evaluator] 没有足够的活跃用户用于评估");
+                report.durationMs = System.currentTimeMillis() - start;
+                return report;
+            }
+
+            log.info("[Evaluator] 时间切分完成：{} 个用户，平均每用户隐去 {} 首歌",
+                    testSets.size(),
+                    testSets.values().stream().mapToInt(Set::size).average().orElse(0));
+
+            deleteInBatches(toRemoveIds);
+            interactionRepository.flush();
+            // 评估必须基于临时删改后的训练集训练，不能复用线上模型
+            invalidateAlsQuietly();
+
+            List<EvalResult> results = new ArrayList<>();
+            results.add(evaluateAlgorithm("协同过滤 (UserCF+ItemCF)", testSets,
+                    uid -> cfRecommender.recommend(uid, EVAL_TOP_K)));
+            results.add(evaluateAlgorithm("纯 ItemCF (物品共现)", testSets,
+                    uid -> cfRecommender.recommendItemCfOnly(uid, EVAL_TOP_K)));
+            results.add(evaluateAlgorithm("ALS 矩阵分解", testSets,
+                    uid -> alsRecommender.recommend(uid, EVAL_TOP_K)));
+            results.add(evaluateAlgorithm("内容推荐", testSets,
+                    uid -> cbRecommender.recommend(uid, EVAL_TOP_K)));
+            results.add(evaluateAlgorithm("混合推荐", testSets,
+                    uid -> hybridRecommender.recommend(uid, EVAL_TOP_K)));
+
+            report.algorithms = results;
+            report.testUsers = testSets.size();
+            report.durationMs = System.currentTimeMillis() - start;
+
+            log.info("[Evaluator] 评估完成，总耗时 {} ms", report.durationMs);
+            return report;
+        } finally {
+            invalidateAlsQuietly();
+            markRollbackOnly();
+        }
+    }
+
+    /**
+     * 冷启动模拟评估：每个活跃用户只保留最早 3 条交互做训练，
+     * 其余交互中取最早 5 条作为 ground truth，并全部移出训练集。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public EvaluationReport evaluateColdStart() {
+        long start = System.currentTimeMillis();
+        EvaluationReport report = buildReport(SPLIT_COLD_START);
+
+        try {
+            List<UserSongInteraction> allInteractions = interactionRepository.findAll();
+            if (allInteractions.isEmpty()) {
+                log.warn("[Evaluator-Cold] 无交互数据");
+                report.durationMs = System.currentTimeMillis() - start;
+                return report;
+            }
+
+            Map<Long, List<UserSongInteraction>> userInteractions = groupByUser(allInteractions);
+            Map<Long, Set<Long>> groundTruthSets = new LinkedHashMap<>();
+            List<Long> toRemoveIds = new ArrayList<>();
+
+            for (Map.Entry<Long, List<UserSongInteraction>> entry : userInteractions.entrySet()) {
+                List<UserSongInteraction> interactions = entry.getValue();
+                if (interactions.size() < SIM_COLD_START_MIN_INTERACTIONS) continue;
+
+                ColdStartSplit split = splitColdStart(interactions);
+                if (split.groundTruthSongIds.isEmpty()) continue;
+
+                groundTruthSets.put(entry.getKey(), split.groundTruthSongIds);
+                toRemoveIds.addAll(split.toRemoveIds);
+            }
+
+            if (groundTruthSets.isEmpty()) {
+                log.warn("[Evaluator-Cold] 没有足够的活跃用户模拟冷启动");
+                report.durationMs = System.currentTimeMillis() - start;
+                return report;
+            }
+
+            log.info("[Evaluator-Cold] 冷启动模拟：{} 个用户，每人保留最早 3 条训练，平均 ground truth {} 首",
+                    groundTruthSets.size(),
+                    groundTruthSets.values().stream().mapToInt(Set::size).average().orElse(0));
+
+            deleteInBatches(toRemoveIds);
+            interactionRepository.flush();
+            invalidateAlsQuietly();
+
+            List<EvalResult> results = new ArrayList<>();
+            results.add(evaluateAlgorithm("协同过滤 (UserCF+ItemCF)", groundTruthSets,
+                    uid -> cfRecommender.recommend(uid, EVAL_TOP_K)));
+            results.add(evaluateAlgorithm("纯 ItemCF (物品共现)", groundTruthSets,
+                    uid -> cfRecommender.recommendItemCfOnly(uid, EVAL_TOP_K)));
+            results.add(evaluateAlgorithm("ALS 矩阵分解", groundTruthSets,
+                    uid -> alsRecommender.recommend(uid, EVAL_TOP_K)));
+            results.add(evaluateAlgorithm("内容推荐", groundTruthSets,
+                    uid -> cbRecommender.recommend(uid, EVAL_TOP_K)));
+            results.add(evaluateAlgorithm("混合推荐", groundTruthSets,
+                    uid -> hybridRecommender.recommend(uid, EVAL_TOP_K)));
+
+            report.algorithms = results;
+            report.testUsers = groundTruthSets.size();
+            report.durationMs = System.currentTimeMillis() - start;
+
+            log.info("[Evaluator-Cold] 冷启动评估完成，总耗时 {} ms", report.durationMs);
+            return report;
+        } finally {
+            invalidateAlsQuietly();
+            markRollbackOnly();
+        }
+    }
+
+    private EvaluationReport buildReport(String splitMode) {
+        EvaluationReport report = new EvaluationReport();
+        report.splitMode = splitMode;
+        report.vectorAvailable = vectorRecommender != null && vectorRecommender.isAvailable();
+        report.pureItemCf = true;
+        return report;
+    }
+
+    /**
+     * 评估单个算法。训练集已在进入本方法前准备好，这里只做推荐与指标计算。
      */
     private EvalResult evaluateAlgorithm(String algoName,
                                          Map<Long, Set<Long>> testSets,
-                                         java.util.function.Function<Long, List<Song>> recommender) {
+                                         Function<Long, List<Song>> recommender) {
         long start = System.currentTimeMillis();
 
         double sumPrecision5 = 0, sumPrecision10 = 0;
@@ -175,26 +287,18 @@ public class RecommendationEvaluator {
             Set<Long> groundTruth = entry.getValue();
             if (groundTruth.isEmpty()) continue;
 
-            // ===== 关键步骤：临时删除测试交互，确保算法只看到训练集 =====
-            List<UserSongInteraction> deleted = deleteTestInteractions(userId, groundTruth);
-
             List<Song> recommended;
             try {
-                // 让 Spring Data JPA flush 到 DB，确保后续查询看不到被删除的行
-                interactionRepository.flush();
                 recommended = recommender.apply(userId);
+                if (recommended == null) recommended = Collections.emptyList();
             } catch (Exception e) {
                 log.warn("[Evaluator] 算法 {} 对用户 {} 推荐异常: {}", algoName, userId, e.getMessage());
                 recommended = Collections.emptyList();
-            } finally {
-                // ===== 恢复被删除的测试交互 =====
-                restoreInteractions(deleted);
-                interactionRepository.flush();
             }
 
-            // 提取推荐歌曲 ID
             List<Long> recommendedIds = recommended.stream()
                     .map(Song::getId)
+                    .filter(Objects::nonNull)
                     .collect(Collectors.toList());
 
             sumPrecision5 += precisionAt(recommendedIds, groundTruth, 5);
@@ -226,26 +330,160 @@ public class RecommendationEvaluator {
 
     // ==================== 数据隔离辅助方法 ====================
 
-    /**
-     * 删除指定用户的测试交互（user_id + song_id 匹配），返回被删除的记录用于恢复
-     */
-    private List<UserSongInteraction> deleteTestInteractions(Long userId, Set<Long> songIds) {
-        List<UserSongInteraction> toDelete = new ArrayList<>();
-        for (Long sid : songIds) {
-            interactionRepository.findByUserIdAndSongId(userId, sid).ifPresent(toDelete::add);
-        }
-        if (!toDelete.isEmpty()) {
-            interactionRepository.deleteAll(toDelete);
-        }
-        return toDelete;
+    private Map<Long, List<UserSongInteraction>> groupByUser(List<UserSongInteraction> interactions) {
+        return interactions.stream().collect(Collectors.groupingBy(
+                UserSongInteraction::getUserId, LinkedHashMap::new, Collectors.toList()));
     }
 
     /**
-     * 恢复被删除的交互（重新保存）
+     * 临时删除指定 ID 的交互。调用方必须在事务中执行，并在结束时 rollback。
      */
-    private void restoreInteractions(List<UserSongInteraction> deleted) {
-        if (!deleted.isEmpty()) {
-            interactionRepository.saveAll(deleted);
+    private void deleteInBatches(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return;
+
+        List<Long> uniqueIds = ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+
+        for (int i = 0; i < uniqueIds.size(); i += DELETE_BATCH_SIZE) {
+            int end = Math.min(i + DELETE_BATCH_SIZE, uniqueIds.size());
+            interactionRepository.deleteByIdIn(uniqueIds.subList(i, end));
+        }
+        log.info("[Evaluator] 临时移除 {} 条交互（事务结束回滚）", uniqueIds.size());
+    }
+
+    private void invalidateAlsQuietly() {
+        if (alsRecommender == null) return;
+        try {
+            alsRecommender.invalidateModel();
+        } catch (Exception e) {
+            log.debug("[Evaluator] ALS 模型失效失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 标记当前事务回滚。评估只读，任何临时删除都必须在结束时撤销。
+     */
+    private void markRollbackOnly() {
+        try {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+        } catch (RuntimeException e) {
+            // 单元测试直接调用时没有事务上下文，或事务已结束；都无需再标记
+            log.debug("[Evaluator] 跳过 rollback-only 标记: {}", e.getMessage());
+        }
+    }
+
+    // ==================== 时间切分辅助方法 ====================
+
+    /**
+     * 交互的有效时间：优先 last_played_at，缺失时回退 liked_at，再回退 created_at。
+     */
+    static LocalDateTime effectiveTime(UserSongInteraction interaction) {
+        if (interaction == null) return LocalDateTime.MIN;
+        if (interaction.getLastPlayedAt() != null) return interaction.getLastPlayedAt();
+        if (interaction.getLikedAt() != null) return interaction.getLikedAt();
+        if (interaction.getCreatedAt() != null) return interaction.getCreatedAt();
+        return LocalDateTime.MIN;
+    }
+
+    /**
+     * 留出条数：四舍五入 20%，至少 1 条，且必须给训练集至少留 1 条。
+     */
+    static int holdoutSize(int total) {
+        if (total <= 1) return 0;
+        return Math.max(1, Math.min(total - 1, (int) Math.round(total * TEST_RATIO)));
+    }
+
+    static List<UserSongInteraction> sortByEffectiveTime(Collection<UserSongInteraction> interactions) {
+        List<UserSongInteraction> sorted = new ArrayList<>(interactions);
+        sorted.sort(Comparator
+                .comparing(RecommendationEvaluator::effectiveTime)
+                .thenComparing(it -> it.getId() == null ? Long.MAX_VALUE : it.getId()));
+        return sorted;
+    }
+
+    /**
+     * 时间切分：最后一个 holdoutSize 条交互作为测试集。
+     */
+    static HoldoutSplit splitTimeHoldout(List<UserSongInteraction> interactions) {
+        List<UserSongInteraction> sorted = sortByEffectiveTime(interactions);
+        int holdout = holdoutSize(sorted.size());
+        if (holdout <= 0) {
+            return new HoldoutSplit(sorted, List.of(), Set.of(), List.of());
+        }
+
+        int trainEnd = sorted.size() - holdout;
+        List<UserSongInteraction> train = new ArrayList<>(sorted.subList(0, trainEnd));
+        List<UserSongInteraction> test = new ArrayList<>(sorted.subList(trainEnd, sorted.size()));
+
+        Set<Long> testSongIds = test.stream()
+                .map(UserSongInteraction::getSongId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        List<Long> toRemoveIds = test.stream()
+                .map(UserSongInteraction::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        return new HoldoutSplit(train, test, testSongIds, toRemoveIds);
+    }
+
+    /**
+     * 冷启动切分：最早 3 条作为训练集；其余交互中取最早 5 条作为 ground truth，
+     * 但所有非训练交互都要从训练库中移除，避免推荐器看到 ground truth。
+     */
+    static ColdStartSplit splitColdStart(List<UserSongInteraction> interactions) {
+        List<UserSongInteraction> sorted = sortByEffectiveTime(interactions);
+        int trainCount = Math.min(SIM_COLD_START_TRAIN_MAX, Math.max(0, sorted.size() - 1));
+
+        List<UserSongInteraction> train = new ArrayList<>(sorted.subList(0, trainCount));
+        List<UserSongInteraction> remaining = new ArrayList<>(sorted.subList(trainCount, sorted.size()));
+        List<UserSongInteraction> groundTruth = remaining.size() > SIM_COLD_START_GT_CAP
+                ? new ArrayList<>(remaining.subList(0, SIM_COLD_START_GT_CAP))
+                : new ArrayList<>(remaining);
+
+        Set<Long> groundTruthSongIds = groundTruth.stream()
+                .map(UserSongInteraction::getSongId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        List<Long> toRemoveIds = remaining.stream()
+                .map(UserSongInteraction::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+
+        return new ColdStartSplit(train, groundTruth, groundTruthSongIds, toRemoveIds);
+    }
+
+    /** 活跃用户时间切分结果 */
+    static final class HoldoutSplit {
+        final List<UserSongInteraction> train;
+        final List<UserSongInteraction> test;
+        final Set<Long> testSongIds;
+        final List<Long> toRemoveIds;
+
+        HoldoutSplit(List<UserSongInteraction> train, List<UserSongInteraction> test,
+                     Set<Long> testSongIds, List<Long> toRemoveIds) {
+            this.train = train;
+            this.test = test;
+            this.testSongIds = testSongIds;
+            this.toRemoveIds = toRemoveIds;
+        }
+    }
+
+    /** 冷启动模拟切分结果 */
+    static final class ColdStartSplit {
+        final List<UserSongInteraction> train;
+        final List<UserSongInteraction> groundTruth;
+        final Set<Long> groundTruthSongIds;
+        final List<Long> toRemoveIds;
+
+        ColdStartSplit(List<UserSongInteraction> train, List<UserSongInteraction> groundTruth,
+                       Set<Long> groundTruthSongIds, List<Long> toRemoveIds) {
+            this.train = train;
+            this.groundTruth = groundTruth;
+            this.groundTruthSongIds = groundTruthSongIds;
+            this.toRemoveIds = toRemoveIds;
         }
     }
 
@@ -311,160 +549,5 @@ public class RecommendationEvaluator {
 
         if (idcg == 0) return 0.0;
         return dcg / idcg;
-    }
-
-    // ==================== 冷启动模拟评估 ====================
-
-    /** 模拟冷启动：每个活跃用户只留 3 条交互做训练 */
-    private static final int SIM_COLD_START_TRAIN_MAX = 3;
-    /** ground truth 上限：5 首，和老用户评估的 20% 留出量级一致（约 4-6 首），保证指标可比 */
-    private static final int SIM_COLD_START_GT_CAP = 5;
-    /** 只取交互数 ≥ 10 的用户（保证有足够数据"删"出来做 ground truth） */
-    private static final int SIM_COLD_START_MIN_INTERACTIONS = 10;
-
-    /**
-     * 模拟冷启动评估：取活跃用户，每人只留 1-3 条交互做训练集，其余做 ground truth
-     *
-     * 方法论：
-     *   1. 取所有交互数 ≥ 10 的活跃用户（保证 ground truth ≥ 7 首）
-     *   2. 对每个用户，随机挑 3 条交互"保留"（模拟新用户只有 3 次交互）
-     *   3. 其余全部删除 + flush（推荐器只能看到 3 条）
-     *   4. 调推荐 → 比对 ground truth → 恢复被删除的交互
-     *
-     * 预期：CF 在只有 3 条交互时邻居极少，表现最差；
-     *       CB 靠风格/歌手相似度不依赖邻居；
-     *       Hybrid 自动切到冷启动档位（CF 5% / CB 45%）应该最优
-     */
-    public List<EvalResult> evaluateColdStart() {
-        long start = System.currentTimeMillis();
-
-        // 1. 获取全部交互
-        List<UserSongInteraction> allInteractions = interactionRepository.findAll();
-        if (allInteractions.isEmpty()) {
-            log.warn("[Evaluator-Cold] 无交互数据");
-            return Collections.emptyList();
-        }
-
-        // 2. 按用户分组，只保留交互数 ≥ 10 的活跃用户
-        Random random = new Random(RANDOM_SEED + 999L);
-        Map<Long, List<UserSongInteraction>> userInteractions = allInteractions.stream()
-                .collect(Collectors.groupingBy(UserSongInteraction::getUserId));
-
-        // 3. 对每个活跃用户：留 min(3, size-7) 条做训练 → 其余做 ground truth
-        Map<Long, Set<Long>> groundTruthSets = new LinkedHashMap<>();
-
-        for (Map.Entry<Long, List<UserSongInteraction>> entry : userInteractions.entrySet()) {
-            Long userId = entry.getKey();
-            List<UserSongInteraction> interactions = entry.getValue();
-            int total = interactions.size();
-            if (total < SIM_COLD_START_MIN_INTERACTIONS) continue;
-
-            List<Long> songIds = interactions.stream()
-                    .map(UserSongInteraction::getSongId)
-                    .distinct()
-                    .collect(Collectors.toList());
-            Collections.shuffle(songIds, random);
-
-            // 训练集：最多 3 条（模拟冷启动）
-            int trainSize = Math.min(SIM_COLD_START_TRAIN_MAX, songIds.size() - 1);
-            // ground truth：删掉训练集剩下的，最多 20 条
-            List<Long> gtList = songIds.subList(trainSize, songIds.size());
-            if (gtList.size() > SIM_COLD_START_GT_CAP) {
-                gtList = gtList.subList(0, SIM_COLD_START_GT_CAP);
-            }
-            groundTruthSets.put(userId, new HashSet<>(gtList));
-        }
-
-        if (groundTruthSets.isEmpty()) {
-            log.warn("[Evaluator-Cold] 没有足够的活跃用户模拟冷启动");
-            return Collections.emptyList();
-        }
-
-        // 4. 复用 evaluateAlgorithm 但反向：删训练集以外的（即删 ground truth 保留训练集）
-        //    但 evaluateAlgorithm 的语义是"删掉 ground truth → 让推荐器只看到训练集"
-        //    所以 groundTruthSets 就是我们要"删掉"的集合！直接复用。
-
-        log.info("[Evaluator-Cold] 冷启动模拟：{} 个用户，每人保留 1-3 条训练，平均 ground truth {} 首",
-                groundTruthSets.size(),
-                groundTruthSets.values().stream().mapToInt(Set::size).average().orElse(0));
-
-        List<EvalResult> results = new ArrayList<>();
-        results.add(evaluateAlgorithmCold("协同过滤 (冷启动模拟)", groundTruthSets, uid -> cfRecommender.recommend(uid, 20)));
-        results.add(evaluateAlgorithmCold("ALS 矩阵分解 (冷启动模拟)", groundTruthSets, uid -> alsRecommender.recommend(uid, 20)));
-        results.add(evaluateAlgorithmCold("内容推荐 (冷启动模拟)", groundTruthSets, uid -> cbRecommender.recommend(uid, 20)));
-        results.add(evaluateAlgorithmCold("混合推荐 (冷启动模拟)", groundTruthSets, uid -> hybridRecommender.recommend(uid, 20)));
-
-        long totalMs = System.currentTimeMillis() - start;
-        log.info("[Evaluator-Cold] 冷启动评估完成，总耗时 {} ms", totalMs);
-
-        return results;
-    }
-
-    /**
-     * 冷启动专用评估：复用删除-推荐-恢复，但加保护确保训练集不为空
-     */
-    private EvalResult evaluateAlgorithmCold(String algoName,
-                                             Map<Long, Set<Long>> groundTruthSets,
-                                             java.util.function.Function<Long, List<Song>> recommender) {
-        long start = System.currentTimeMillis();
-
-        double sumPrecision5 = 0, sumPrecision10 = 0;
-        double sumRecall5 = 0, sumRecall10 = 0;
-        double sumNdcg5 = 0, sumNdcg10 = 0;
-        int validUsers = 0;
-
-        log.info("[Evaluator-Cold] 开始评估: {}", algoName);
-
-        for (Map.Entry<Long, Set<Long>> entry : groundTruthSets.entrySet()) {
-            Long userId = entry.getKey();
-            Set<Long> gtSongIds = entry.getValue();
-            if (gtSongIds.isEmpty()) continue;
-
-            // ===== 删除 ground truth 交互，保留训练集（1-3 条）=====
-            List<UserSongInteraction> deleted = deleteTestInteractions(userId, gtSongIds);
-
-            List<Song> recommended;
-            try {
-                interactionRepository.flush();
-                recommended = recommender.apply(userId);
-            } catch (Exception e) {
-                log.warn("[Evaluator-Cold] {} 用户 {} 异常: {}", algoName, userId, e.getMessage());
-                recommended = Collections.emptyList();
-            } finally {
-                restoreInteractions(deleted);
-                interactionRepository.flush();
-            }
-
-            // 提取推荐结果
-            List<Long> recommendedIds = recommended.stream()
-                    .map(Song::getId)
-                    .collect(Collectors.toList());
-
-            Set<Long> groundTruth = new HashSet<>(gtSongIds);
-            sumPrecision5 += precisionAt(recommendedIds, groundTruth, 5);
-            sumPrecision10 += precisionAt(recommendedIds, groundTruth, 10);
-            sumRecall5 += recallAt(recommendedIds, groundTruth, 5);
-            sumRecall10 += recallAt(recommendedIds, groundTruth, 10);
-            sumNdcg5 += ndcgAt(recommendedIds, groundTruth, 5);
-            sumNdcg10 += ndcgAt(recommendedIds, groundTruth, 10);
-            validUsers++;
-        }
-
-        EvalResult result = new EvalResult();
-        result.algorithm = algoName;
-        result.testUsers = validUsers;
-
-        if (validUsers > 0) {
-            result.precisionAt5 = sumPrecision5 / validUsers;
-            result.precisionAt10 = sumPrecision10 / validUsers;
-            result.recallAt5 = sumRecall5 / validUsers;
-            result.recallAt10 = sumRecall10 / validUsers;
-            result.ndcgAt5 = sumNdcg5 / validUsers;
-            result.ndcgAt10 = sumNdcg10 / validUsers;
-        }
-        result.durationMs = System.currentTimeMillis() - start;
-
-        log.info("[Evaluator-Cold] {} 完成: {}", algoName, result.toMap());
-        return result;
     }
 }

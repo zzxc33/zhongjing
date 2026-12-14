@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -54,6 +55,8 @@ public class AlsRecommender {
     private static final double IMPLICIT_BASE = 0.1;
     /** ALS 训练后 top-N 候选数量 */
     private static final int ALS_CANDIDATE_N = 30;
+    /** 指纹变化后的最小重训间隔，避免每次播放都触发全量重训 */
+    private static final long MIN_RETRAIN_INTERVAL_MS = 60_000L;
 
     private final UserSongInteractionRepository interactionRepository;
     private final SongRepository songRepository;
@@ -61,8 +64,10 @@ public class AlsRecommender {
     private final Object trainLock = new Object();
     /** 已训练的模型（软引用，GC 可回收） */
     private volatile AlsModel cachedModel;
-    /** 上次训练时的交互总数，变化了就重训 */
-    private volatile long lastInteractionCount = -1;
+    /** 上次训练所用的交互指纹（总数:点赞数:最近交互时间） */
+    private volatile String lastFingerprint;
+    /** 上次训练完成时间（毫秒），用于重训节流 */
+    private volatile long lastTrainAt = 0L;
 
     public AlsRecommender(UserSongInteractionRepository interactionRepository,
                           SongRepository songRepository) {
@@ -106,21 +111,71 @@ public class AlsRecommender {
     /** 获取当前模型（供 Admin 诊断页用） */
     public AlsModel getModel() { return ensureTrained(); }
 
+    /**
+     * 强制丢弃缓存模型。离线评估在临时删改交互数据前后调用，避免把评估子集模型
+     * 带到线上，也避免评估复用线上模型造成数据泄漏。
+     */
+    public void invalidateModel() {
+        synchronized (trainLock) {
+            cachedModel = null;
+            lastFingerprint = null;
+            lastTrainAt = 0L;
+        }
+    }
+
     // ==================== ALS 训练核心 ====================
 
     private AlsModel ensureTrained() {
-        long total = interactionRepository.count();
-        if (cachedModel != null && lastInteractionCount == total) {
+        String fingerprint = loadFingerprint();
+        if (fingerprint != null && fingerprint.equals(lastFingerprint)) {
+            return cachedModel;
+        }
+        // 交互时间每次播放都会变，节流避免全量重训拖垮请求线程
+        if (cachedModel != null
+                && System.currentTimeMillis() - lastTrainAt < MIN_RETRAIN_INTERVAL_MS) {
             return cachedModel;
         }
         synchronized (trainLock) {
-            if (cachedModel != null && lastInteractionCount == total) {
+            fingerprint = loadFingerprint();
+            if (fingerprint != null && fingerprint.equals(lastFingerprint)) {
+                return cachedModel;
+            }
+            if (cachedModel != null
+                    && System.currentTimeMillis() - lastTrainAt < MIN_RETRAIN_INTERVAL_MS) {
                 return cachedModel;
             }
             cachedModel = train();
-            lastInteractionCount = total;
+            lastFingerprint = fingerprint;
+            lastTrainAt = System.currentTimeMillis();
             return cachedModel;
         }
+    }
+
+    /**
+     * 交互指纹 = 总行数 : 点赞行数 : 最近交互时间。
+     * 点赞切换、播放时间更新、新增/删除交互都会改变指纹。
+     */
+    private String loadFingerprint() {
+        Object[] row = interactionRepository.fetchModelFingerprint();
+        if (row == null || row.length < 3) {
+            return "0:0:";
+        }
+        long total = asLong(row[0]);
+        long liked = asLong(row[1]);
+        Object timeValue = row[2];
+        String time = "";
+        if (timeValue instanceof LocalDateTime ldt) {
+            time = ldt.toString();
+        } else if (timeValue instanceof java.sql.Timestamp ts) {
+            time = ts.toLocalDateTime().toString();
+        } else if (timeValue != null) {
+            time = timeValue.toString();
+        }
+        return total + ":" + liked + ":" + time;
+    }
+
+    private static long asLong(Object value) {
+        return value instanceof Number n ? n.longValue() : 0L;
     }
 
     /**

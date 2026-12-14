@@ -97,6 +97,34 @@ public class CollaborativeRecommender {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * 纯 ItemCF 推荐（只走物品共现余弦相似度，不融合 UserCF）。
+     * 供离线评估做单一算法对照，避免把 UserCF+ItemCF 的混合结果误标为 ItemCF。
+     */
+    public List<Song> recommendItemCfOnly(Long userId, int limit) {
+        Set<Long> userSongIds = new HashSet<>(interactionRepository.findSongIdsByUserId(userId));
+        if (userSongIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Map<Long, Double> itemBasedScores = getItemBasedRecommendations(userId, userSongIds, limit);
+        if (itemBasedScores.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Long> topIds = itemBasedScores.entrySet().stream()
+                .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
+                .limit(limit)
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
+
+        Map<Long, Song> songMap = songRepository.findAllById(topIds).stream()
+                .collect(Collectors.toMap(Song::getId, s -> s, (a, b) -> a));
+        return topIds.stream().map(songMap::get).filter(Objects::nonNull)
+                .peek(s -> s.setReason(SOURCE_ITEM_CF))
+                .collect(Collectors.toList());
+    }
+
     // ==================== 基于用户的协同过滤 ====================
 
     /**

@@ -2,6 +2,8 @@
 <html xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
+    <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
+    <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : ''}">
     <title>推荐引擎诊断</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -313,10 +315,18 @@ function renderEvalResult(data, chartId, tableId, chartVar) {
     return chartVar;
 }
 
+function postJson(url) {
+    const token = document.querySelector('meta[name="_csrf"]')?.content;
+    const header = document.querySelector('meta[name="_csrf_header"]')?.content;
+    const headers = { 'Accept': 'application/json' };
+    if (token && header) headers[header] = token;
+    return fetch(url, { method: 'POST', headers });
+}
+
 function runEvaluate() {
     const btn = event.target;
     btn.disabled = true; btn.textContent = '⏳ 评估中...';
-    fetch(`${apiBase}/evaluate`)
+    postJson(`${apiBase}/evaluate`)
         .then(r => r.json())
         .then(r => {
             btn.disabled = false; btn.textContent = '⚡ 离线评估';
@@ -329,7 +339,7 @@ function runEvaluate() {
 function runColdStart() {
     const btn = event.target;
     btn.disabled = true; btn.textContent = '⏳ 冷启动中...';
-    fetch(`${apiBase}/evaluate/cold-start`)
+    postJson(`${apiBase}/evaluate/cold-start`)
         .then(r => r.json())
         .then(r => {
             btn.disabled = false; btn.textContent = '🧊 冷启动评估';

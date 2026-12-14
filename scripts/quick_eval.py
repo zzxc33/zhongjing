@@ -1,12 +1,20 @@
-"""快速评估：调 admin/api/recommend/evaluate 两个端点，提取核心指标"""
-import json, sys, time
+"""快速评估：POST 调 admin/api/recommend/evaluate 两个端点，提取核心指标。
+
+评估接口已改为 POST（评估事务结束回滚，不落库）。/admin/** 仍受 CSRF 保护，
+如遇 403，请把后台页面 meta[name=_csrf] 的 token 放入 ADMIN_CSRF_TOKEN 环境变量。
+"""
+import json, os, sys, time
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 
-def get(path, timeout=180):
+def post(path, timeout=180):
     url = f"http://localhost:8080{path}"
     try:
-        req = Request(url, headers={"Accept": "application/json"})
+        headers = {"Accept": "application/json"}
+        csrf = os.environ.get("ADMIN_CSRF_TOKEN", "").strip()
+        if csrf:
+            headers["X-CSRF-TOKEN"] = csrf
+        req = Request(url, data=b"", method="POST", headers=headers)
         with urlopen(req, timeout=timeout) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except HTTPError as e:
@@ -15,14 +23,17 @@ def get(path, timeout=180):
         return None, str(e)
 
 t0 = time.time()
-print(f"[eval] Hold-Out 20% 全量评估 ... ", flush=True)
-code, body = get("/admin/api/recommend/evaluate", timeout=180)
+print(f"[eval] 时间切分 Hold-Out 全量评估 ... ", flush=True)
+code, body = post("/admin/api/recommend/evaluate", timeout=180)
 t1 = time.time()
 print(f"  → HTTP {code}, 耗时 {t1-t0:.1f}s", flush=True)
 
 if code == 200 and body:
     data = body.get("data", {})
     print(f"\n方法: {data.get('method', 'N/A')}")
+    print(f"splitMode: {data.get('splitMode', 'N/A')}  "
+          f"vectorAvailable: {data.get('vectorAvailable', 'N/A')}  "
+          f"pureItemCf: {data.get('pureItemCf', 'N/A')}")
     print(f"总耗时: {data.get('totalMs', '?')} ms\n")
     for alg in data.get("algorithms", []):
         name = alg.get("algorithm", "?")
@@ -37,13 +48,16 @@ if code == 200 and body:
 
 t0 = time.time()
 print(f"\n[eval] Cold-Start 冷启动模拟 ... ", flush=True)
-code2, body2 = get("/admin/api/recommend/evaluate/cold-start", timeout=180)
+code2, body2 = post("/admin/api/recommend/evaluate/cold-start", timeout=180)
 t1 = time.time()
 print(f"  → HTTP {code2}, 耗时 {t1-t0:.1f}s", flush=True)
 
 if code2 == 200 and body2:
     data = body2.get("data", {})
     print(f"\n方法: {data.get('method', 'N/A')}")
+    print(f"splitMode: {data.get('splitMode', 'N/A')}  "
+          f"vectorAvailable: {data.get('vectorAvailable', 'N/A')}  "
+          f"pureItemCf: {data.get('pureItemCf', 'N/A')}")
     print(f"总耗时: {data.get('totalMs', '?')} ms\n")
     for alg in data.get("algorithms", []):
         name = alg.get("algorithm", "?")
