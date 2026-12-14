@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>答辩讲稿 · 基于混合推荐引擎的智能音乐播放平台</title>
+<style>
+  :root{
+    --ink:#1b1f27; --ink2:#3d444f; --muted:#6f7681;
+    --line:#d9d3c7; --line-soft:#e8e3d8;
+    --accent:#9f1239; --tint:#f4f0e6; --paper:#fff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{
+    background:#e5e7eb;color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    font-size:12.5px;line-height:1.6;
+  }
+  .page{
+    width:210mm;min-height:297mm;margin:0 auto 14px;padding:14mm 15mm;
+    background:var(--paper);box-shadow:0 2px 12px rgba(0,0,0,.18);
+    position:relative;
+  }
+  h1{font-family:"Songti SC","Noto Serif CJK SC",serif;font-size:22px;line-height:1.3;}
+  .meta{
+    display:flex;justify-content:space-between;align-items:flex-end;
+    border-bottom:2px solid var(--ink);padding-bottom:7px;margin:6px 0 12px;
+    font-size:10.5px;color:var(--muted);
+  }
+  h2{
+    font-size:12.5px;margin:9px 0 5px;padding-left:8px;
+    border-left:4px solid var(--accent);line-height:1.25;letter-spacing:.02em;
+  }
+  .lead{
+    background:var(--tint);border-left:3px solid var(--accent);
+    padding:8px 11px;margin:8px 0 12px;font-size:11.5px;color:var(--ink2);
+  }
+  table{width:100%;border-collapse:collapse;font-size:11px;}
+  th,td{border:1px solid var(--line);padding:3.4px 6px;vertical-align:top;text-align:left;}
+  th{background:var(--tint);font-weight:700;font-size:10.5px;letter-spacing:.04em;}
+  td.t{width:60px;white-space:nowrap;font-family:Consolas,Monaco,monospace;
+       font-size:10.5px;color:var(--accent);font-weight:700;}
+  td.s{width:52px;white-space:nowrap;text-align:center;font-weight:700;}
+  td.k{width:92px;font-size:10.5px;color:var(--ink);font-weight:600;}
+  .say{font-size:11.1px;line-height:1.62;color:#111;}
+  .say em{font-style:normal;color:var(--accent);font-weight:600;}
+  .say b{font-weight:700;}
+  .tip{font-size:10px;color:var(--muted);margin-top:2px;}
+  .mono,code{font-family:Consolas,Monaco,monospace;font-size:10.3px;color:#1f2937;}
+  .footer{
+    position:absolute;left:15mm;right:15mm;bottom:8mm;
+    display:flex;justify-content:space-between;font-size:9.5px;color:var(--muted);
+    border-top:1px dashed var(--line);padding-top:5px;
+  }
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .box{border:1px solid var(--line);padding:7px 9px;background:#fff;}
+  .box h3{font-size:11.5px;margin-bottom:5px;color:var(--accent);}
+  .box ul{margin-left:14px;}
+  .box li{font-size:10.4px;line-height:1.55;margin-bottom:2px;}
+  .script-block{
+    display:grid;grid-template-columns:56px 1fr;gap:9px;
+    padding:5px 0;border-bottom:1px dotted var(--line-soft);
+  }
+  .script-block:last-child{border-bottom:none;}
+  .slot{
+    text-align:center;font-family:Consolas,Monaco,monospace;font-size:10px;
+    color:var(--muted);line-height:1.5;
+  }
+  .slot .no{
+    display:block;font-size:16px;font-weight:700;color:var(--accent);
+    font-family:"Songti SC",serif;line-height:1.2;
+  }
+  .slot .tm{display:block;margin-top:2px;}
+  .noprint{
+    width:210mm;margin:0 auto 10px;background:#fffbe6;border:1px solid #f3d19e;
+    padding:8px 10px;font-size:11px;color:#374151;
+  }
+  .quote{background:var(--tint);border-left:3px solid var(--accent);padding:5px 9px;font-size:10.7px;line-height:1.6;margin:4px 0;}
+  @page{size:A4;margin:0;}
+  @media print{
+    body{background:#fff;font-size:11px;}
+    .page{box-shadow:none;margin:0;width:auto;min-height:auto;padding:10mm 14mm;page-break-after:always;}
+    .page:last-child{page-break-after:auto;}
+    .noprint{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<div class="noprint">打印：Ctrl+P → A4 → 勾选「背景图形」。共 4 页；第 1–3 页为逐字稿，第 4 页为数字口径与临场应对。</div>
+
+<!-- 第1页 -->
+<section class="page">
+  <h1>毕业设计答辩讲稿<br><span style="font-size:15px;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">基于混合推荐引擎的智能音乐播放平台设计与实现</span></h1>
+  <div class="meta">
+    <span>钟靖 · 120230730 · 软件工程 · 信息工程学院</span>
+    <span>总时长 10:30 ｜ 与 PPT 页码一一对应</span>
+  </div>
+
+<div class="lead">
+    全场只说三件事：<b>为什么做</b>（单路算法都有硬伤）→ <b>怎么做的</b>（六路信号 + 六档自适应权重 + 两个动态因子）→ <b>做出来什么</b>（两组实验的真实结论：混合没有赢指标，但结构可用、可观测、可降级）。数字一律照念本稿，不要临场改。
+  </div>
+
+    <h2>逐字稿（PPT 翻页与口播同步）</h2>
+
+<div class="script-block">
+    <div class="slot"><span class="no">01</span><span class="tm">0:00</span></div>
+    <div>
+      <div class="say">各位老师好，我是软件工程专业的钟靖，学号 120230730，我的毕设题目是《基于混合推荐引擎的智能音乐播放平台设计与实现》，指导教师是<span style="color:var(--muted)">（报姓名）</span>老师。<em>下面用十分钟汇报四个方面：为什么做、怎么做、做出来什么、还有什么不足。</em></div>
+      <div class="tip">站定、看老师、语速放慢；不要一上来就翻页。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">02</span><span class="tm">0:30</span></div>
+    <div>
+      <div class="say">先把结论放前面。在 84 名用户、144 首歌曲、1865 条交互的数据集上，最强的单路 ItemCF 的 Precision@5 是 <b>0.431</b>，我的混合引擎是 <b>0.318</b>，<em>指标上没有超过单路</em>。这不是实验失败，而是一个可以解释的结果，后面第 5 部分会专门讲原因。那这个课题的价值在哪里？在于六路信号的可插拔结构、按活跃度自动分档，以及任一路失效时的自动降级。</div>
+      <div class="tip">提前"自曝"弱势结论，比被老师问出来更主动；说完停 2 秒再翻页。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">03</span><span class="tm">1:10</span></div>
+    <div>
+      <div class="say">为什么要做这个系统。全球在线音乐订阅用户已经超过 5 亿，国内数字音乐用户超过 7 亿，曲库动辄千万首，<b>用户不再是"找歌"，而是被信息过载困住</b>。传统方式是排行榜、分类浏览和搜索，但排行榜没有个性化，搜索又要求用户先知道自己想听什么。</div>
+      <div class="say" style="margin-top:4px;">推荐系统能解决这个矛盾，但单一算法各有硬伤：<em>协同过滤有冷启动和稀疏性问题</em>，新用户没有交互就完全失效；<em>基于内容的推荐不依赖他人行为、能覆盖新物品，但容易同质化</em>；<em>热度排序则根本没有个性化</em>。所以本课题走混合推荐，采用 Aggarwal 归纳的七种策略里的"加权融合 + 切换降级"。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">04</span><span class="tm">2:10</span></div>
+    <div>
+      <div class="say">现有研究有三个缺口，正好对应我做的三件事。<b>第一，大部分混合策略用固定权重</b>，可新用户、活跃用户、沉寂用户最合适的算法并不一样，所以我按交互量分了六个档位，ItemCF 的权重从 0 一路升到 0.60。<b>第二，评估往往只覆盖活跃用户</b>，而冷启动才是推荐系统真正的性能边界，所以我做了两组实验：留出法 51 人，冷启动模拟 48 人。<b>第三，很多研究停在算法层面</b>，缺少可运行的工程验证，所以我完整实现了后端、Web 端、小程序端和诊断后台。</div>
+      <div class="tip">这一页只讲三个"缺口—做法"，不要展开技术细节。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">05</span><span class="tm">2:55</span></div>
+    <div>
+      <div class="say">系统是前后端分离的 B/S 架构，分五层：客户端层、接入层、业务服务层、数据访问层和基础设施层。<b>一套 REST API 同时服务 Web 端和微信小程序端</b>，差异只在鉴权：Web 走 Spring Security 的 Session，小程序走 UUID Token，由自定义的 JwtAuthFilter 前置拦截，有效期 7 天。业务层五个模块——推荐引擎、播放引擎、歌单、用户中心、管理后台——全部接口与实现分离。</div>
+      <div class="tip">手指架构图从上往下走一遍即可，不要逐层念技术名。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">06</span><span class="tm">3:35</span></div>
+    <div>
+      <div class="say">数据库一共 8 张表，论文表 4.1 详细写了其中 6 张核心表。这里只强调一张：<b>user_song_interactions</b>。它用用户 ID 加歌曲 ID 做唯一键，play_count 记播放次数，is_liked 记点赞，另外两个字段记时间。<em>没有交互类型字段，播放和点赞合在一起表达隐式反馈</em>。这张表同时是 ItemCF 的共现矩阵、ALS 的评分矩阵和内容画像的权重来源。歌曲向量表存 Node2Vec 结果，现在有 143 条，为空时引擎会自动降为五路。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">07</span><span class="tm">4:05</span></div>
+    <div>
+      <div class="say">引擎的主体是六路候选生成：ItemCF、ALS 矩阵分解、内容推荐、全局热度、探索推荐和 Node2Vec 图向量。每路各自返回"歌曲 ID 到得分"的映射，互不干扰。<b>ItemCF 是主力</b>：UserCF 用皮尔逊相关系数加 Jaccard 平滑取前 10 个邻居，ItemCF 用共现余弦取前 20 首相似，两路按 0.6 比 0.4 融合；单条交互的偏好分由基础分、播放次数、点赞和 30 天内的时近性组成，上限 5 分。<b>ALS 用 20 轮迭代、8 个隐因子、正则 0.1</b>；<b>内容推荐按流派 0.5、艺术家 0.4、专辑 0.1 打分</b>；热度和探索负责保底与多样性；Node2Vec 用图向量余弦召回。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">08</span><span class="tm">4:55</span></div>
+    <div>
+      <div class="say">六路怎么配权重？按用户交互总数分六档。0 到 3 次是近冷启动，这时 CF 只有 0.25、内容 0.38；4 到 10 次 CF 升到 0.30；11 到 30 次是 0.45；31 到 100 次 0.55；100 次以上 0.60。<em>交互越多，越信任协同过滤</em>。注意第 0 档是占位，交互数为 0 时根本不进档位计算，直接走冷启动。另外配置里没有单独的 ALS 权重，运行时把 CF 总权重拆成 85% 邻居加 15% 隐因子，CF 候选不足时改成 95 比 5。这些参数都在 application.yml 里，改完重启生效。</div>
+      <div class="tip">这是核心创新点，语速最慢；说完可以指一下图 4.4 的柱子变化。</div>
+    </div>
+  </div>
+
+
+  <div class="footer"><span>答辩讲稿 · 钟靖 · 120230730</span><span>第 1 页 / 共 4 页</span></div>
+</section>
+
+<!-- 第2页 -->
+<section class="page">
+  <h1>答辩讲稿（续）· 引擎实现与实验</h1>
+  <div class="meta">
+    <span>钟靖 · 120230730</span>
+    <span>5:45 – 8:55</span>
+  </div>
+
+<div class="script-block">
+    <div class="slot"><span class="no">09</span><span class="tm">5:45</span></div>
+    <div>
+      <div class="say">除了预设权重，还有两个动态因子。第一个是<b>候选不足时的转移</b>：如果 CF 返回的候选少于 3 首，就扣掉它 30% 的权重，其中按 6 比 4 分给内容推荐和热度推荐，同时把 ALS 的占比压到 5%。第二个是<b>向量降级</b>：song_vectors 表为空时，向量这一路权重归零，整体转给内容推荐，六路平滑退化成五路，用户侧无感知。另外还有活跃度修正，7 天内活跃 CF 加 0.1，30 天以上不活跃减 0.1，最后统一归一化到 1。这四步走完，才算出一组最终权重。</div>
+      <div class="tip">强调"降级"——这是系统健壮性的证据，老师通常感兴趣。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">10</span><span class="tm">6:30</span></div>
+    <div>
+      <div class="say">融合赋分这里做了一个工程取舍。<b>六路输出的分数尺度完全不同</b>——余弦相似度、播放次数、矩阵分解的点积，没法直接相加。所以我不加原始分，而是用"名次因子乘该路权重"：名次越靠前因子越接近 1，超出候选范围就是 0。同一首歌被多路召回时，贡献值累加；同时记录贡献最大的来源，作为推荐理由写回前端，这样"相似用户也喜欢"这类标签是有依据的，不是硬编的。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">11</span><span class="tm">7:05</span></div>
+    <div>
+      <div class="say">工程实现三件事。<b>鉴权双通道</b>：Web 用 Session，小程序用 UUID Token，服务端用 ConcurrentHashMap 保存，7 天过期，<em>说明一下：这个 Token 没有 JWT 的签名和自包含解析，本质是随机凭据</em>。<b>缓存与写回</b>：播放和点赞在事务里直接写交互表，然后用组合的 CacheEvict 清掉单曲、热榜、推荐结果三处缓存；Caffeine 上限 1000 条、5 分钟过期。<b>双端复用</b>：Web 和小程序共用同一套 Controller 和 Service，响应统一是 code、msg、data、timestamp 四个字段。管理端还有四个诊断入口，可以现场看六路单独结果和离线评估。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">12</span><span class="tm">7:40</span></div>
+    <div>
+      <div class="say">评估做了两组实验。数据集是 84 名注册用户、144 首歌曲、1865 条隐式交互，其中 57 名用户真正产生过交互，累计播放 5390 次，551 条带点赞。<b>第一组是留出法</b>：对交互不少于 3 首的用户，随机取 20% 做测试集，评估时临时把测试交互删掉、调用算法生成 Top-20 再恢复，保证训练阶段看不到测试数据，满足条件的有 51 人。<b>第二组模拟冷启动</b>：每个用户只保留 3 条交互做训练，其余做真值，48 人参与。指标用 Precision@K、Recall@K 和 NDCG@K，前两个只看命中，NDCG 还看排序位置。环境是 Windows 11、JDK 22、Spring Boot 3.2、MySQL；功能测试覆盖 8 个歌单和 144 首歌曲，<em>43 个单元测试全部通过</em>。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">13</span><span class="tm">8:20</span></div>
+    <div>
+      <div class="say">这是活跃用户组的结果。<b>ItemCF 最强</b>：Precision@5 是 0.431，Precision@10 是 0.290，NDCG@5 是 0.482。我的混合引擎是 0.318、0.273 和 0.339，<em>低于 ItemCF，但高于纯内容推荐的 0.208 和 ALS 的 0.047</em>。也就是说，混合引擎排在中间：比弱信号强，比最强单路弱。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">14</span><span class="tm">8:55</span></div>
+    <div>
+      <div class="say">冷启动模拟组的结果趋势一致。<b>ItemCF 的 Precision@5 还有 0.333，NDCG 0.384</b>，说明只要还有 3 条种子交互，物品共现就足以找到候选；混合引擎是 0.179 和 0.189。原因和预期不同——我原以为近冷启动场景混合会更好，但这一档给内容和热度分了较高权重，反而稀释了 CF 的排序能力。真正 0 交互的用户不进入评估器，他们走的是冷启动方法，返回热门一半、随机探索一半，这部分留出法衡量不了。</div>
+      <div class="tip">这里必须主动解释"为什么和预期不一样"，不要含糊过去。</div>
+    </div>
+  </div>
+
+
+  <div class="footer"><span>答辩讲稿 · 钟靖 · 120230730</span><span>第 2 页 / 共 4 页</span></div>
+</section>
+
+<!-- 第3页 -->
+<section class="page">
+  <h1>答辩讲稿（续）· 结果分析与结论</h1>
+  <div class="meta">
+    <span>钟靖 · 120230730</span>
+    <span>9:25 – 10:30</span>
+  </div>
+
+<div class="script-block">
+    <div class="slot"><span class="no">15</span><span class="tm">9:25</span></div>
+    <div>
+      <div class="say">为什么混合没赢，三条原因。<b>一是数据太小、交互太集中</b>，144 首歌的共现信息已经足够，ItemCF 接近这个数据集的上限。<b>二是融合稀释了强信号</b>，CF 要跟另外四路归一化相加，Top 5 里的排序优势被摊薄。<b>三是 ALS 在小样本下不稳</b>，8 个隐因子在 1865 条交互上估计方差很大，Precision@5 只有 0.047，对融合几乎没有正贡献。两次重跑的排序结论一致，但绝对指标有正负 0.03 左右的波动，这来自探索路的随机采样和缓存。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">16</span><span class="tm">9:50</span></div>
+    <div>
+      <div class="say">最后是总结。工作分四层：理论上梳理了各类算法的适用边界；算法上做了六路融合、六档自适应权重和两个动态因子；工程上完成了双端系统和诊断后台，43 个单元测试通过；评估上做了两组实验，得到可复现的结论。<b>不足有五点</b>：数据规模小；内容特征只有流派、艺术家、专辑；向量训练还没做成自动脚本；探索策略比较简单；离线指标不衡量真实喜好，热度路和探索路也还没单独评估。后续可以在更大数据集上重评、对权重做网格搜索，最终用线上 A/B 测试替代离线指标。</div>
+    </div>
+  </div>
+<div class="script-block">
+    <div class="slot"><span class="no">17</span><span class="tm">10:20</span></div>
+    <div>
+      <div class="say"><b>我的汇报到这里，恳请各位老师批评指正，谢谢！</b></div>
+      <div class="tip">说完鞠躬或点头，站定等待提问；不要急着关屏幕。</div>
+    </div>
+  </div>
+
+  <h2>时间不够时的删减顺序（8 分钟版）</h2>
+  <table>
+    <thead><tr><th style="width:14%">优先级</th><th style="width:30%">处理</th><th>理由</th></tr></thead>
+    <tbody>
+      <tr><td>第 1 个砍</td><td>第 10 页（融合赋分）压成一句"六路分数尺度不同，按名次因子归一后再加权"</td><td>属于实现细节，可留到提问环节展开</td></tr>
+      <tr><td>第 2 个砍</td><td>第 06 页（数据库）压成一句"8 张表，交互表是唯一输入"</td><td>评委更关心算法与结果</td></tr>
+      <tr><td>第 3 个砍</td><td>第 11 页（工程实现）只讲鉴权双通道与诊断后台</td><td>保留可演示、可验证的部分</td></tr>
+      <tr><td>绝不砍</td><td>第 02 页结论前置、第 08 页六档权重、第 13–15 页实验结果与分析</td><td>这三块构成本课题的完整论证链</td></tr>
+    </tbody>
+  </table>
+
+  <h2>页面切换的过渡句（照念即可）</h2>
+  <div class="cols">
+    <div class="box">
+      <h3>进入设计</h3>
+      <ul>
+        <li>「问题清楚了，下面看系统是怎么搭的。」</li>
+        <li>「架构只讲一条主线：一套 API 服务两端。」</li>
+        <li>「数据层只说一张表，因为引擎只吃这张表。」</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>进入实验</h3>
+      <ul>
+        <li>「前面是设计，下面用数据说话。」</li>
+        <li>「这一页是本次答辩最关键的一页。」</li>
+        <li>「结论和直觉相反，我解释一下为什么。」</li>
+      </ul>
+    </div>
+  </div>
+
+
+  <div class="footer"><span>答辩讲稿 · 钟靖 · 120230730</span><span>第 3 页 / 共 4 页</span></div>
+</section>
+
+<!-- 第4页 -->
+<section class="page">
+  <h1>数字口径与临场应对</h1>
+  <div class="meta">
+    <span>上台前 3 分钟看这一页</span>
+    <span>所有数字均可在论文第 6 章与代码中核对</span>
+  </div>
+
+  <h2>必须记准的 12 个数字</h2>
+  <table>
+    <thead><tr><th style="width:34%">项目</th><th style="width:26%">数值</th><th>出处</th></tr></thead>
+    <tbody>
+      <tr><td>数据集规模</td><td><b>84 用户 / 144 歌曲 / 1865 交互</b></td><td>论文 6.1 表 6.1、6.3</td></tr>
+      <tr><td>产生过交互的用户</td><td>57 名</td><td>论文 6.1、6.3</td></tr>
+      <tr><td>累计播放 / 点赞记录</td><td>5390 次 / 551 条</td><td>论文 6.3</td></tr>
+      <tr><td>留出法规模</td><td>20% 测试集，n = 51</td><td>论文表 6.2 表头</td></tr>
+      <tr><td>冷启动模拟规模</td><td>每人留 3 条，n = 48</td><td>论文表 6.3 表头</td></tr>
+      <tr><td>活跃组 P@5（ItemCF / 混合）</td><td><b>0.431 / 0.318</b></td><td>论文表 6.2</td></tr>
+      <tr><td>活跃组 NDCG@5（ItemCF / 混合）</td><td>0.482 / 0.339</td><td>论文表 6.2</td></tr>
+      <tr><td>冷启动组 P@5（ItemCF / 混合）</td><td><b>0.333 / 0.179</b></td><td>论文表 6.3</td></tr>
+      <tr><td>重跑波动</td><td>约 ±0.03</td><td>论文 6.4</td></tr>
+      <tr><td>六档权重 ItemCF</td><td>0 / 0.25 / 0.30 / 0.45 / 0.55 / 0.60</td><td>论文 4.3.1；application.yml</td></tr>
+      <tr><td>ALS 拆分比例</td><td>CF 85% + ALS 15%（候选不足改 95:5）</td><td>论文 4.3.1；HybridRecommenderServiceImpl</td></tr>
+      <tr><td>单元测试</td><td>43 个（17 + 11 + 15，3 个测试类）</td><td>论文 6.2；src/test</td></tr>
+    </tbody>
+  </table>
+
+  <h2>三句必须说出口的话</h2>
+  <div class="quote"><b>结论诚实：</b>「在当前 144 首、1865 条交互的数据上，混合引擎没有超过最强单路 ItemCF，这个结论我保留在论文里，也写进了不足与展望。」</div>
+  <div class="quote"><b>价值明确：</b>「它的价值在结构而不是指标：六路可插拔、按活跃度分档、候选不足与向量缺失时自动降级，系统在任何一路失效时都能返回有效列表。」</div>
+  <div class="quote"><b>边界清楚：</b>「真正 0 交互的用户不进入离线评估器，他们走冷启动方法，返回热门一半加随机探索一半，这部分只能用线上实验衡量。」</div>
+
+  <h2>现场演示（若评委要求）</h2>
+  <table>
+    <thead><tr><th style="width:14%">顺序</th><th style="width:40%">操作</th><th>一句话说明</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>首页搜索一首歌 → 打开详情 → 播放</td><td>「播放会写进交互表，这就是推荐引擎的输入。」</td></tr>
+      <tr><td>2</td><td>登录 user 账号 → 每日推荐</td><td>「登录后按当前交互量自动匹配档位，交互越多 CF 权重越高。」</td></tr>
+      <tr><td>3</td><td>admin 登录 → 诊断后台，选两个交互量不同的用户对比</td><td>「六路单独结果和融合结果都能看，档位切换是自动的。」</td></tr>
+      <tr><td>4</td><td>触发一次离线评估接口</td><td>「这里的数字和论文表 6.2、6.3 是同一套评估器算出来的。」</td></tr>
+    </tbody>
+  </table>
+  <div class="tip">演示前确认：MySQL 已启动、8080 无占用、已预热首页与诊断页、普通窗口登录 user、无痕窗口登录 admin。</div>
+
+  <h2>故障与提问应对</h2>
+  <div class="cols">
+    <div class="box">
+      <h3>演示故障</h3>
+      <ul>
+        <li><b>白屏 / 500：</b>切到 PPT 继续讲，「演示环境有点问题，我用截图和数据继续说明」。</li>
+        <li><b>推荐为空：</b>换交互多的账号，「这个账号交互不足，正好触发冷启动路径」。</li>
+        <li><b>时间不够：</b>按第 2 页的删减顺序砍，不要跳着讲。</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>被问住时</h3>
+      <ul>
+        <li>先肯定：「这个问题很关键。」</li>
+        <li>再说边界：「我目前验证到的是……，还没有做的是……。」</li>
+        <li>最后给方向：「可以进一步用……验证。」</li>
+        <li><b>不要编数字</b>，记不清就说「具体数值我记不准，论文表 6.2 里有」。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="footer"><span>答辩讲稿 · 钟靖 · 120230730</span><span>第 4 页 / 共 4 页</span></div>
+</section>
+
+</body>
+</html>

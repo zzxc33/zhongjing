@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>答辩问答准备 · 基于混合推荐引擎的智能音乐播放平台</title>
+<style>
+  :root{
+    --ink:#1b1f27; --ink2:#3d444f; --muted:#6f7681;
+    --line:#d9d3c7; --line-soft:#e8e3d8; --accent:#9f1239; --tint:#f4f0e6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{
+    background:#e5e7eb;color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    font-size:12px;line-height:1.6;
+  }
+  .page{
+    width:210mm;min-height:297mm;margin:0 auto 14px;padding:14mm 15mm;
+    background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.18);position:relative;
+  }
+  h1{font-family:"Songti SC","Noto Serif CJK SC",serif;font-size:21px;line-height:1.3;}
+  .meta{
+    display:flex;justify-content:space-between;align-items:flex-end;
+    border-bottom:2px solid var(--ink);padding-bottom:7px;margin:6px 0 12px;
+    font-size:10.5px;color:var(--muted);
+  }
+  h2{
+    font-size:12.5px;margin:13px 0 8px;padding-left:8px;
+    border-left:4px solid var(--accent);line-height:1.25;
+  }
+  .qa{border-bottom:1px dotted var(--line-soft);padding:5px 0 6px;}
+  .qa:last-child{border-bottom:none;}
+  .q{font-size:12px;font-weight:700;line-height:1.5;margin-bottom:4px;}
+  .q .n{
+    display:inline-block;min-width:20px;color:var(--accent);
+    font-family:Consolas,Monaco,monospace;font-size:11px;
+  }
+  .a{font-size:11.2px;line-height:1.64;color:#111;}
+  .a b{color:var(--accent);}
+  .more{font-size:10.2px;line-height:1.55;color:var(--muted);margin-top:2px;}
+  .more b{color:var(--ink2);font-weight:600;}
+  .foot,.footer{
+    position:absolute;left:15mm;right:15mm;bottom:8mm;
+    display:flex;justify-content:space-between;font-size:9.5px;color:var(--muted);
+    border-top:1px dashed var(--line);padding-top:5px;
+  }
+  table{width:100%;border-collapse:collapse;font-size:10.5px;}
+  th,td{border:1px solid var(--line);padding:4px 6px;vertical-align:top;text-align:left;}
+  th{background:var(--tint);font-weight:700;font-size:10px;}
+  code,.mono{font-family:Consolas,Monaco,monospace;font-size:10px;color:#1f2937;}
+  .lead{background:var(--tint);border-left:3px solid var(--accent);padding:8px 11px;font-size:11px;margin:8px 0 12px;}
+  .tag{
+    display:inline-block;font-size:9.5px;padding:1px 6px;border:1px solid var(--line);
+    color:var(--muted);margin-left:6px;vertical-align:2px;
+  }
+  .noprint{
+    width:210mm;margin:0 auto 10px;background:#fffbe6;border:1px solid #f3d19e;
+    padding:8px 10px;font-size:11px;color:#374151;
+  }
+  .check li{font-size:11px;margin-bottom:4px;margin-left:14px;}
+  @page{size:A4;margin:0;}
+  @media print{
+    body{background:#fff;font-size:11px;}
+    .page{box-shadow:none;margin:0;width:auto;min-height:auto;padding:10mm 14mm;page-break-after:always;}
+    .page:last-child{page-break-after:auto;}
+    .noprint{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<div class="noprint">打印：Ctrl+P → A4 → 勾选「背景图形」。共 5 页：A 组问答、B/C 组问答、C 续与 D 组问答＋自查、数据出处索引（2 页）。</div>
+
+<!-- 第1页 -->
+<section class="page">
+  <h1>答辩问答准备<br><span style="font-size:14px;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">基于混合推荐引擎的智能音乐播放平台设计与实现</span></h1>
+  <div class="meta">
+    <span>钟靖 · 120230730 · 软件工程</span>
+    <span>共 20 问，答不出时按「边界—已知—下一步」三段式</span>
+  </div>
+
+  <div class="lead">
+    每题先给 30 秒可直接照念的答法，冒号后是追问方向与出处。<b>所有数字都能在论文第 6 章表格或仓库代码里查到，查不到的宁可不答。</b>
+  </div>
+
+  <h2>A · 算法与设计（7 问）</h2>
+
+<div class="qa">
+    <div class="q"><span class="n">01</span>为什么选这六路信号？</div>
+    <div class="a">因为这六路在能力上互补，并且覆盖了用户生命周期的不同阶段。ItemCF 和 ALS 依赖群体行为，个性化强但有冷启动；内容推荐不依赖他人数据，能覆盖新物品；热度保证底线质量；探索保证多样性；Node2Vec 从交互图结构里补一路相似性。<b>六路各自独立返回候选，任何一路失效都不影响其他路。</b></div>
+    <div class="more"><b>追问：</b>「为什么不做七路、八路？」——路数不是越多越好，每增加一路都会稀释已有强信号，我的实验正好证明了稀释效应（混合 0.318 < ItemCF 0.431）。<b>出处：</b>论文 4.3、5.2。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">02</span>六档权重是怎么定出来的？凭什么是 0.25、0.38 这些数？</div>
+    <div class="a">分档依据是交互量：0、1–3、4–10、11–30、31–100、100 以上，这是按"最少种子数—稀疏—普通—活跃—重度"划的。数值的确定分两步：<b>先按工业经验给初值</b>（CF 随交互量单调上升到 0.60，内容随之下调），<b>再结合本库数据人工调参</b>，1–3 档之所以给 CF 0.25，是因为实验发现保留 3 条交互时 ItemCF 仍然可用。<b>我没有做网格搜索，这是本课题的不足之一。</b></div>
+    <div class="more"><b>追问：</b>「权重和是 1 吗？」——每档接近 1，但运行时还要做活跃度修正与归一化，所以最终权重一定归一到 1。<b>出处：</b>论文 4.3.1；<span class="mono">application.yml</span> 的 <span class="mono">recommender.adaptive.tiers</span>。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">03</span><span class="tag">高频</span>你的混合引擎指标不如纯 CF，那混合还有什么意义？</div>
+    <div class="a">这个问题我在论文 6.4 里正面写了。<b>第一，我不用"混合一定更好"来论证价值，而是如实报告：在 144 首、1865 条交互这个小数据集上，ItemCF 的共现信息已经足够，混合反而稀释了它的排序优势。</b>第二，混合的价值在结构：六路可插拔、按活跃度分档、候选不足与向量缺失时自动降级，系统在 ALS 返回空或 Node2Vec 不可用时仍然能给出有效列表。第三，要验证融合增益，需要更大规模、交互更分散的数据，再做权重搜索或线上 A/B。</div>
+    <div class="more"><b>追问：</b>「那你是不是白做了？」——单一算法在工程上不可维护，换一路就要改主流程；本课题把"换算法、调权重、看效果"变成了配置级操作，并且每一路都可单独评估。<b>出处：</b>论文 6.4、7.1。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">04</span>Node2Vec 这一路到底起了多大作用？</div>
+    <div class="a">它是<b>第六路辅助信号</b>，权重只有 0.02 到 0.10，主要作用是在交互图结构上补充相似性，不承担主力召回。工程上它被设计成"可选插件"：<b>song_vectors 表为空时，这一路权重归零并转给内容推荐，引擎自动退化成五路</b>。当前表里有 143 条向量，对应 143 首种子歌曲，还有 1 首手工新增歌曲没有向量。</div>
+    <div class="more"><b>追问：</b>「效果怎么衡量？」——目前没有单独做消融实验，这是评估范围之外，我在论文 7.2 里列为不足。<b>出处：</b>论文 4.3.2、7.2；<span class="mono">VectorRecommenderServiceImpl</span>。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">05</span>ALS 的 Precision@5 只有 0.047，为什么还留在引擎里？</div>
+    <div class="a">因为<b>它承担的是隐因子召回，而不是精排</b>。ALS 在 1865 条交互、8 个隐因子、20 轮迭代下估计方差很大，小样本下确实不稳，所以只给它 CF 总权重的 15%；<b>当 CF 候选不足时，这个比例会自动压到 5%</b>，避免弱信号拖累结果。保留它的意义是在数据量变大后，隐因子能覆盖共现找不到的跨风格关联。</div>
+    <div class="more"><b>出处：</b>论文 5.2、6.4；<span class="mono">AlsRecommender</span>（ITERATIONS=20、LATENT_DIM=8、REG_LAMBDA=0.1）。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">06</span>冷启动具体怎么处理？效果怎么证明？</div>
+    <div class="a">交互数为 0 时<b>跳过所有需要交互数据的子算法，直接返回"热门 50% + 随机探索 50%"</b>，比例写在配置里（cold-start-hot-ratio=0.5）。1–3 条交互属于近冷启动，走第 1 档权重，CF 0.25、内容 0.38。效果上有两点要说清：<b>近冷启动可以用留出法衡量（n=48 那组，ItemCF 0.333、混合 0.179）；真正 0 交互的用户不进入评估器，留出法衡量不了</b>，这部分只能靠线上实验。</div>
+    <div class="more"><b>追问：</b>「50:50 怎么定的？」——保证一半曝光给确定性收益、一半给探索，属于工程经验值，未做在线调优。<b>出处：</b>论文 2.4、4.3.1、6.4。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">07</span>探索推荐怎么实现？会不会推一堆没人听的歌？</div>
+    <div class="a">探索路用<b>新奇度（逆文档频率）</b>给低曝光歌曲打分，再按档位只占 0.08 到 0.20 的权重，<b>不会主导结果</b>；冷启动时它占一半，但另一半是热门，保证底线质量。它带来的副作用是随机性——这也是论文 6.4 里提到的重跑波动约 ±0.03 的来源之一。</div>
+    <div class="more"><b>出处：</b>论文 2.4、6.4。</div>
+  </div>
+
+
+  <div class="footer"><span>答辩问答 · 钟靖 · 120230730</span><span>第 1 页 / 共 5 页</span></div>
+</section>
+
+<!-- 第2页 -->
+<section class="page">
+  <h1>答辩问答准备（续）· 实验与工程</h1>
+  <div class="meta">
+    <span>钟靖 · 120230730</span>
+    <span>B 组 5 问 · C 组 1–2 问</span>
+  </div>
+
+  <h2>B · 实验与数据（5 问）</h2>
+
+<div class="qa">
+    <div class="q"><span class="n">08</span>数据是哪来的？是真实用户数据吗？</div>
+    <div class="a">是<b>自建数据集</b>：应用启动时通过 schema.sql 写入 143 首种子歌曲，加上运行期手工新增 1 首，共 144 首；用户 84 名、交互 1865 条，其中 57 名用户产生过交互，累计播放 5390 次、551 条带点赞。<b>不是线上真实产品的埋点数据</b>，所以结论只在这个规模下成立，这一点我在 7.2 里写明了。</div>
+    <div class="more"><b>追问：</b>「为什么不做公开数据集（Last.fm 等）？」——本课题验证的是完整系统的工程链路，公开数据集需要额外做字段映射与清洗，这是后续工作。<b>出处：</b>论文 6.1 表 6.1、6.2、6.3；<span class="mono">schema.sql</span>、<span class="mono">DataInitializer</span>。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">09</span>留出法怎么保证训练阶段看不到测试数据？</div>
+    <div class="a">对交互不少于 3 首的用户随机打乱后取 20% 作测试集，<b>评估时先把这批测试交互从数据库临时删除并 flush，再调用推荐算法生成 Top-20，算完指标后恢复数据</b>。也就是说算法在生成候选时，数据库里根本没有测试交互，不存在泄漏。<b>n=51</b> 就是满足"交互不少于 3 首"的用户数。</div>
+    <div class="more"><b>出处：</b>论文 6.3；<span class="mono">RecommendationEvaluator</span>（TEST_RATIO=0.2，注释中写明"算法只能看到训练集数据"）。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">10</span>为什么只用 Precision / Recall / NDCG，不用 RMSE、MAE？</div>
+    <div class="a">因为系统是<b>隐式反馈</b>——只有播放次数和点赞，没有 1 到 5 星的显式评分，RMSE 需要真实评分作对照，这里没有。<b>P@K 和 R@K 衡量命中，NDCG@K 额外考虑命中位置的折损</b>，三者合起来能同时看覆盖与排序质量，是隐式反馈场景的常用组合。</div>
+    <div class="more"><b>出处：</b>论文 4.2（交互表无评分字段）、6.3（指标定义）。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">11</span>51 个用户、48 个用户的样本量，结论可信吗？</div>
+    <div class="a">样本量确实小，<b>所以我没有做显著性检验，也不宣称结论可以外推</b>。我做的是两次重跑，<b>算法排序结论一致（CF 均高于 Hybrid）</b>，绝对指标有约 ±0.03 的波动，说明排序结论比绝对数值可靠。样本小的根本原因是数据集小，这写在不足里。</div>
+    <div class="more"><b>追问：</b>「±0.03 怎么来的？」——来自两次重跑的观测差异，不是置信区间。<b>出处：</b>论文 6.4。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">12</span>为什么热度路和探索路没有单独评估？</div>
+    <div class="a">评估器的实现范围只覆盖了 <b>ItemCF、ALS、内容推荐和混合推荐四路</b>；热度和探索作为兜底与多样性信号，没有单独的输出接口用于评估。<b>这是评估器能力的缺口，我在论文 6.4 和 7.2 里都写明了</b>，后续可以把这两路也接入评估器。</div>
+    <div class="more"><b>出处：</b>论文 6.3、6.4、7.2；<span class="mono">RecommendationEvaluator</span>。</div>
+  </div>
+
+  <h2>C · 工程与实现（5 问）</h2>
+
+<div class="qa">
+    <div class="q"><span class="n">13</span>为什么用 UUID Token 而不是 JWT？安全性够吗？</div>
+    <div class="a">本系统的 Token 是<b>服务端集中保存的随机凭据</b>：UUID 生成、存进 ConcurrentHashMap、有效期 7 天、定时清理过期项。相比 JWT，它<b>不能自包含解析、也没有签名</b>，但换来的是可以随时在服务端失效（比如改密码时清除该用户全部 Token）。<b>论文里我明确写了"不涉及 JWT 的签名与自包含解析"，没有把它说成 JWT。</b>安全性上，HTTPS 由部署层保证，Token 只在 Authorization 头传输。</div>
+    <div class="more"><b>追问：</b>「多实例部署怎么办？」——内存映射无法共享，需要换成 Redis 存储，本系统是单机部署，没有做。<b>出处：</b>论文 2.1、5.1；<span class="mono">AuthApiController</span>（TOKEN_TTL=7 天）、<span class="mono">JwtAuthFilter</span>。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">14</span>推荐接口响应时间多少？论文里写的 &lt;500ms 达标了吗？</div>
+    <div class="a">架构上做了三层保障：<b>推荐结果缓存 5 分钟</b>（Caffeine，上限 1000 条）、<b>歌曲元数据批量查询</b>避免逐条查库、<b>相似度实时计算不常驻内存</b>。需要说明的是，论文表 3.1 的 &lt;500ms 是<b>设计目标值</b>，我没有在论文里给出系统化的压测数据，这一点如果老师追问，我按"目标是 500ms、缓存命中路径明显更快、未做完整压测报告"如实回答。</div>
+    <div class="more"><b>出处：</b>论文 3.2 表 3.1（目标值）、4.1（缓存策略）；<span class="mono">application.yml</span> 的 <span class="mono">maximumSize=1000, expireAfterWrite=300s</span>。</div>
+  </div>
+
+
+  <div class="footer"><span>答辩问答 · 钟靖 · 120230730</span><span>第 2 页 / 共 5 页</span></div>
+</section>
+
+<!-- 第3页 -->
+<section class="page">
+  <h1>答辩问答准备（续）· 工程与开放问题</h1>
+  <div class="meta">
+    <span>钟靖 · 120230730</span>
+    <span>C 组 3–5 问 · D 组 3 问</span>
+  </div>
+
+  <h2>C · 工程与实现（续）</h2>
+
+<div class="qa">
+    <div class="q"><span class="n">15</span>为什么用 Caffeine 不用 Redis？</div>
+    <div class="a">单机部署、数据量小（84 用户 / 144 歌曲），<b>Caffeine 进程内缓存没有网络开销，也不需要额外运维一个中间件</b>。引入 Redis 会多一个故障点和部署依赖，属于过度设计。<b>如果要做多实例或需要跨节点共享推荐缓存，就必须换 Redis</b>，这是明确的演进路径。</div>
+    <div class="more"><b>出处：</b>论文 4.1、5.1。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">16</span>相似度矩阵每次请求都实时算，曲库大了怎么办？</div>
+    <div class="a">当前规模下（144 首、1865 条交互）实时算的开销可以接受，而且<b>换来的是写入即生效</b>——播放点赞后不需要重建缓存。<b>曲库到十万级时这套做法不可行</b>：相似度矩阵内存占用会爆，需要离线预计算 + 增量更新，或者用图数据库、分布式协同过滤，这写在论文 7.2 的第一条不足里。</div>
+    <div class="more"><b>出处：</b>论文 5.2、7.2。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">17</span>"双端统一"具体复用到什么程度？小程序是不是只是套壳？</div>
+    <div class="a">复用发生在<b>Controller 与 Service 层</b>：Web 端和小程序端调用同一套 REST API、同一套业务逻辑、同一套推荐引擎，<b>差异只有两处</b>——鉴权方式（Session 与 Token）和渲染层（Thymeleaf 模板与 WXML）。小程序端是原生开发，6 个页面、4 个 tabBar，请求由封装的 request 工具统一注入 Token 并解析 ApiResponse。</div>
+    <div class="more"><b>追问：</b>「为什么不做 uni-app / Taro？」——原生小程序没有构建链依赖，便于演示与答辩复现。<b>出处：</b>论文 4.1、5.3。</div>
+  </div>
+
+  <h2>D · 论文与开放问题（3 问）</h2>
+
+<div class="qa">
+    <div class="q"><span class="n">18</span><span class="tag">必问</span>你的创新点到底是什么？</div>
+    <div class="a">我不主张算法层面的原创，<b>创新点定位在"策略 + 工程"两层</b>：一是<b>按用户活跃度六档自适应分配六路权重</b>，把"不同生命周期用不同算法"从经验判断变成可配置的规则；二是<b>两个动态因子</b>——候选不足时按 6:4 转移权重、向量不可用时自动降级为五路，让系统在局部失效时仍可用；三是<b>可观测</b>，六路结果、全局统计与离线评估都能在后台单独查看，具备调参闭环。</div>
+    <div class="more"><b>注意：</b>不要把"六路混合"本身说成创新，Aggarwal 早已系统归纳；创新在自适应分档与降级的工程化。<b>出处：</b>论文 1.2.3、4.3、6.4。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">19</span>如果重做一遍，你会先改什么？</div>
+    <div class="a">按优先级：<b>第一，先扩数据再做算法</b>——至少上万条交互，否则任何融合策略的差异都淹没在噪声里；<b>第二，把权重从人工设定改成网格搜索或学习排序</b>，让分档有数据依据；<b>第三，补齐热度与探索路的评估</b>，让六路都有量化口径；第四，把 Node2Vec 训练做成自动脚本，纳入定时任务。</div>
+    <div class="more"><b>出处：</b>论文 7.2（五条不足）。</div>
+  </div>
+<div class="qa">
+    <div class="q"><span class="n">20</span>这套系统能直接上线吗？离工业级还差什么？</div>
+    <div class="a">不能直接上线，差四件事：<b>规模</b>（相似度实时计算只适用于千级曲库）、<b>存储</b>（Token 与缓存都是单机内存，多实例需 Redis）、<b>评估</b>（缺线上 A/B 与真实留存指标）、<b>运维</b>（缺监控告警与灰度发布）。但它的<b>分层结构、配置化权重、诊断后台</b>是可以直接沿用的骨架。</div>
+    <div class="more"><b>出处：</b>论文 7.2；README 的部署说明（docker-compose、prod profile）。</div>
+  </div>
+
+  <h2>答辩前 10 分钟自查</h2>
+  <ul class="check">
+    <li>MySQL 已启动，库 <span class="mono">music_recommendation</span> 有数据（84 用户 / 144 首 / 1865 条交互）。</li>
+    <li>应用启动成功，8080 端口无占用；首页、每日推荐、诊断后台三个页面已预热。</li>
+    <li>普通窗口登录 user，无痕窗口登录 admin，互不干扰。</li>
+    <li>PPT 用浏览器打开（← → 翻页，F 全屏），并已导出 PDF 备用。</li>
+    <li>讲稿第 4 页的 12 个数字能不看稿复述。</li>
+    <li>准备好三句话：结论诚实、价值明确、边界清楚。</li>
+  </ul>
+
+
+  <div class="footer"><span>答辩问答 · 钟靖 · 120230730</span><span>第 3 页 / 共 5 页</span></div>
+</section>
+
+<!-- 第4页 -->
+<section class="page">
+  <h1>数据与结论出处索引</h1>
+  <div class="meta"><span>用于回答"这个数字哪来的"</span><span>论文：仓库根目录 钟靖120230730毕业论文_v2.docx</span></div>
+
+  <h2>一、关键数字 → 论文 / 代码</h2>
+  <table>
+    <thead><tr><th style="width:27%">数字</th><th style="width:30%">论文位置</th><th>代码 / 产物位置</th></tr></thead>
+    <tbody>
+      <tr><td>84 用户 / 144 歌曲 / 1865 交互 / 57 人有交互</td><td>6.1 表 6.1；6.3；7.1</td><td>运行库统计；<span class="mono">schema.sql</span>（143 首种子）+ 1 首手工新增</td></tr>
+      <tr><td>累计播放 5390 次 / 551 条点赞</td><td>6.3</td><td><span class="mono">user_song_interactions.play_count / is_liked</span></td></tr>
+      <tr><td>留出法 20%，n = 51</td><td>6.3；表 6.2 表头</td><td><span class="mono">RecommendationEvaluator.TEST_RATIO = 0.2</span></td></tr>
+      <tr><td>冷启动模拟留 3 条，n = 48</td><td>6.3；表 6.3 表头</td><td><span class="mono">SIM_COLD_START_TRAIN_MAX = 3</span></td></tr>
+      <tr><td>P@5 0.431 / 0.318；NDCG@5 0.482 / 0.339</td><td>表 6.2；图 6.1；6.4</td><td><span class="mono">AdminRecommendController#evaluate</span> 输出</td></tr>
+      <tr><td>冷启动 P@5 0.333 / 0.179；NDCG@5 0.384 / 0.189</td><td>表 6.3；图 6.2；6.4</td><td><span class="mono">#evaluate/cold-start</span> 输出</td></tr>
+      <tr><td>±0.03 波动</td><td>6.4</td><td>两次重跑观测值（探索路随机采样）</td></tr>
+      <tr><td>六档权重 0 / 0.25 / 0.30 / 0.45 / 0.55 / 0.60</td><td>4.3.1；图 4.4</td><td><span class="mono">application.yml</span> 的 <span class="mono">recommender.adaptive.tiers</span></td></tr>
+      <tr><td>CF:ALS = 85:15（不足时 95:5）；惩罚 30%，6:4 转移</td><td>4.3.1；4.3.2</td><td><span class="mono">HybridRecommenderServiceImpl#computeFinalWeights</span></td></tr>
+      <tr><td>ALS：20 轮 / 8 维 / λ=0.1</td><td>5.2</td><td><span class="mono">AlsRecommender</span>（ITERATIONS / LATENT_DIM / REG_LAMBDA）</td></tr>
+      <tr><td>内容：流派 0.5 / 艺术家 0.4 / 专辑 0.1</td><td>2.3；5.2</td><td><span class="mono">ContentBasedRecommender</span>（GENRE / ARTIST / ALBUM_WEIGHT）</td></tr>
+      <tr><td>冷启动 热门 50% + 探索 50%</td><td>2.4；4.3.1；6.4</td><td><span class="mono">cold-start-hot-ratio: 0.5</span></td></tr>
+      <tr><td>43 个单元测试（17+11+15）</td><td>6.2；7.1</td><td>src/test 三个测试类：SongServiceImplStatsTest / CollaborativeRecommenderTest / RecommendationEvaluatorMetricTest</td></tr>
+      <tr><td>8 张数据表（论文详述 6 张核心表）</td><td>4.2 表 4.1</td><td><span class="mono">schema.sql</span>：users / songs / playlists / playlist_songs / user_song_interactions / comments / comment_likes / song_vectors</td></tr>
+      <tr><td>缓存 1000 条 / 300 秒</td><td>4.1（表 3.1 为目标值）</td><td><span class="mono">application.yml</span>：maximumSize=1000, expireAfterWrite=300s</td></tr>
+      <tr><td>Token 有效期 7 天，UUID，无签名</td><td>2.1；5.1</td><td><span class="mono">AuthApiController.TOKEN_TTL</span>；<span class="mono">JwtAuthFilter</span></td></tr>
+      <tr><td>Node2Vec 143 条向量</td><td>7.2</td><td><span class="mono">song_vectors</span> 表；<span class="mono">scripts/train_node2vec.py</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="lead" style="margin-top:10px;">
+    <b>说明：</b>表 6.2、6.3 的指标由管理端评估接口现场产出，评估器与论文实验为同一实现；论文中的图表数据即来自该接口输出。
+  </div>
+
+  <div class="footer"><span>答辩问答 · 钟靖 · 120230730</span><span>第 4 页 / 共 5 页</span></div>
+</section>
+
+<!-- 第5页 -->
+<section class="page">
+  <h1>数据与结论出处索引（续）</h1>
+  <div class="meta"><span>钟靖 · 120230730</span><span>口径对照 · 现场证据</span></div>
+
+  <h2>二、说法与论文口径的对照（避免口误）</h2>
+  <table>
+    <thead><tr><th style="width:33%">不要说</th><th style="width:38%">要说</th><th>原因</th></tr></thead>
+    <tbody>
+      <tr><td>"混合推荐效果更好"</td><td>"在当前数据上混合指标低于最强单路，价值在结构"</td><td>论文 6.4 的实测结论就是前者不成立</td></tr>
+      <tr><td>"用 JWT 鉴权"</td><td>"UUID Token，服务端内存校验，无签名"</td><td>论文 2.1 明确否定了 JWT 自包含解析</td></tr>
+      <tr><td>"0 交互用户的冷启动效果是 0.179"</td><td>"0.179 是每用户留 3 条交互的近冷启动结果"</td><td>真正 0 交互不进评估器</td></tr>
+      <tr><td>"六路都做了评估"</td><td>"评估器覆盖 ItemCF、ALS、内容、混合四路"</td><td>论文 6.4 已说明热度与探索路未单独评估</td></tr>
+      <tr><td>"响应时间 500ms 已实测达标"</td><td>"500ms 是设计目标，命中缓存时明显更快"</td><td>论文没有给出系统压测表</td></tr>
+      <tr><td>"六档权重是算法学出来的"</td><td>"经验初值 + 结合本库人工调参，未做网格搜索"</td><td>论文 4.3.1 如实描述</td></tr>
+      <tr><td>"系统支持海量曲库"</td><td>"当前规模为 144 首，百万级需改离线预计算"</td><td>论文 7.2 第一条不足</td></tr>
+    </tbody>
+  </table>
+
+  <h2>三、三个可现场打开的证据</h2>
+  <table>
+    <thead><tr><th style="width:26%">证据</th><th>打开方式</th></tr></thead>
+    <tbody>
+      <tr><td>六路单独结果与最终融合</td><td>管理员登录后访问 <span class="mono">/admin/api/recommend/diagnose/{userId}</span> 或诊断后台页面</td></tr>
+      <tr><td>离线评估原始输出</td><td><span class="mono">/admin/api/recommend/evaluate</span> 与 <span class="mono">/evaluate/cold-start</span>（输出 P@5/10、R@5/10、NDCG@5/10）</td></tr>
+      <tr><td>权重配置</td><td><span class="mono">music-recommendation/src/main/resources/application.yml</span> 的 <span class="mono">recommender</span> 段（第 170 行起）</td></tr>
+    </tbody>
+  </table>
+
+  <h2>四、被追问时的三段式</h2>
+  <table>
+    <thead><tr><th style="width:18%">步骤</th><th style="width:32%">句式</th><th>示例（问：为什么不做显著性检验）</th></tr></thead>
+    <tbody>
+      <tr><td>肯定问题</td><td>"这个问题很关键。"</td><td>—</td></tr>
+      <tr><td>划清边界</td><td>"我目前验证到的是……，还没有做的是……。"</td><td>"我验证到的是两次重跑排序一致，还没做的是显著性检验。"</td></tr>
+      <tr><td>给出下一步</td><td>"可以进一步用……验证。"</td><td>"可以扩大样本后用配对 t 检验或自助法验证。"</td></tr>
+    </tbody>
+  </table>
+
+  <div class="lead" style="margin-top:10px;">
+    <b>最后提醒：</b>如果老师问的数字不在索引表里，标准答法是——"这个具体数值我记不准，论文第 6 章表 6.2 和 6.3 里有，我按论文口径回答"。<b>宁可说记得不准，也不要编一个数。</b>
+  </div>
+
+  <div class="footer"><span>答辩问答 · 钟靖 · 120230730</span><span>第 5 页 / 共 5 页</span></div>
+</section>
+
+</body>
+</html>
