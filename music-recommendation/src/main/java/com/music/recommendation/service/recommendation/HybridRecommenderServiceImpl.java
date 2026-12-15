@@ -220,12 +220,9 @@ public class HybridRecommenderServiceImpl implements HybridRecommenderService {
             vec = 0;
         }
 
-        // === 先拆分 CF 为 CF邻居 + ALS隐因子 ===
-        double cfRatio = 0.85, alsRatio = 0.15;
-        if (cfSongs.size() < props.getDynamic().getCfMinResults()) {
-            cfRatio = 0.95; alsRatio = 0.05;
-            log.debug("[HybridAdaptive] CF empty, minimize ALS ratio CF:ALS 0.85:0.15 → 0.95:0.05");
-        }
+        // === 先拆分 CF 为 CF邻居 + ALS隐因子（比例可配置，默认 0 关闭 ALS） ===
+        double alsRatio = Math.max(0.0, Math.min(1.0, props.getAdaptive().getAlsRatio()));
+        double cfRatio = 1.0 - alsRatio;
         if (alsSongs == null || alsSongs.isEmpty()) {
             alsRatio = 0.0;
             cfRatio = 1.0;
