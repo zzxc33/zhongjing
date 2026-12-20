@@ -1,9 +1,12 @@
+generated: 2026-12-20
 workspace branch: trae/agent-44325d7fe766b8d3
-workspace HEAD: d99827e
-clean branch: optimization/six-way-eval
-clean commit: 3ccb8c5
-base main: 7b773d4
-relationship: 1 ahead / 0 behind main; clean tree == workspace HEAD tree
-push: attempted fast-forward to main; failed due missing GitHub credentials; no force push
-patch: optimization-net.diff
+workspace HEAD: 9abb015 (9abb01585eb8a0eedee0a41f067a188886b846db)
+base main: origin/main 7b773d4 (7b773d4694187fbfd1754ec1fd3732582d393c59)
+relationship: diverged - 1 commit ahead / 1 commit behind origin/main; fast-forward push not possible
+old branch: optimization/six-way-eval no longer exists (absent both locally and on origin)
+push: not attempted in this run; previous attempt failed - no GitHub credentials (terminal prompts disabled); no force push used
+patch: optimization-net.diff (15 files)
+patch check: git apply --check -p1 against a clean worktree of origin/main 7b773d4 => PASS
+patch replay: applied to 7b773d4 => all 15 files byte-identical to workspace HEAD (sha256 verified)
 zip: zhongjing-six-way-2026-12-20.zip
+zip contents: repo-root-relative paths; 15 changed files + metrics_summary.json + 6 eval JSON + 3 metadata files (changed-files.txt, commit-info.txt, optimization-net.diff)
