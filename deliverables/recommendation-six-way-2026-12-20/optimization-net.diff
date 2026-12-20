@@ -1,0 +1,1555 @@
+diff --git a/music-recommendation/src/main/java/com/music/recommendation/config/RecommenderProperties.java b/music-recommendation/src/main/java/com/music/recommendation/config/RecommenderProperties.java
+index 973e508..afb8512 100644
+--- a/music-recommendation/src/main/java/com/music/recommendation/config/RecommenderProperties.java
++++ b/music-recommendation/src/main/java/com/music/recommendation/config/RecommenderProperties.java
+@@ -12,12 +12,15 @@ import java.util.List;
+  *   recommender.adaptive.tiers[*]   — 按交互数分档的基础权重
+  *   recommender.dynamic.*            — 动态调整因子（CF 惩罚 / 活跃度修正）
+  *
+- * 档位设计（5 档）：
+- *   档0: 0 次交互     — 内容为主 (CB 0.45)，不启用 CF
+- *   档1: 4-10 次      — 稀疏，CB+热门平衡
+- *   档2: 11-30 次     — 普通用户，CF 渐起
+- *   档3: 31-100 次    — 活跃用户，CF 主导
+- *   档4: 100+ 次      — 专家用户，CF 强势
++ * 档位设计（6 档）：
++ *   档0: 0 次交互     — 真冷启动，内容+热门，不启用 CF
++ *   档1: 1-3 次       — 近冷启动，内容为主、CF 辅助，探索压低
++ *   档2: 4-10 次      — 稀疏，CF 与 CB 平衡
++ *   档3: 11-30 次     — 普通用户，CF 主导
++ *   档4: 31-100 次    — 活跃用户，CF 强势
++ *   档5: 100+ 次      — 专家用户，CF 强势 + 低探索
++ *
++ * CF/ALS 拆分由 adaptive.als-ratio 控制，默认 0（关闭 ALS）。
+  */
+ @ConfigurationProperties(prefix = "recommender")
+ public class RecommenderProperties {
+@@ -35,6 +38,12 @@ public class RecommenderProperties {
+         private boolean enabled = true;
+         /** 冷启动时热门占比 */
+         private double coldStartHotRatio = 0.5;
++        /**
++         * CF 权重中再拆分给 ALS 的比例（0~1）。
++         * 0 表示关闭 ALS，全部 CF 权重给协同过滤；建议 0~0.05。
++         * 离线评估中 ALS 明显弱于 CF/CB，默认置 0 避免净损失。
++         */
++        private double alsRatio = 0.0;
+         /** 按交互数升序排列的档位列表 */
+         private List<Tier> tiers = new ArrayList<>();
+ 
+@@ -42,6 +51,8 @@ public class RecommenderProperties {
+         public void setEnabled(boolean enabled) { this.enabled = enabled; }
+         public double getColdStartHotRatio() { return coldStartHotRatio; }
+         public void setColdStartHotRatio(double v) { this.coldStartHotRatio = v; }
++        public double getAlsRatio() { return alsRatio; }
++        public void setAlsRatio(double alsRatio) { this.alsRatio = alsRatio; }
+         public List<Tier> getTiers() { return tiers; }
+         public void setTiers(List<Tier> tiers) { this.tiers = tiers; }
+     }
+diff --git a/music-recommendation/src/main/java/com/music/recommendation/controller/AdminRecommendController.java b/music-recommendation/src/main/java/com/music/recommendation/controller/AdminRecommendController.java
+index 1c4f4cb..f681b78 100644
+--- a/music-recommendation/src/main/java/com/music/recommendation/controller/AdminRecommendController.java
++++ b/music-recommendation/src/main/java/com/music/recommendation/controller/AdminRecommendController.java
+@@ -35,8 +35,11 @@ import java.util.stream.Collectors;
+  *   GET /admin/api/recommend/stats
+  *     全局统计（交互数/活跃用户/冷启动用户）
+  *
+- *   GET /admin/api/recommend/evaluate
+- *     离线评估（Precision/Recall/NDCG）
++ *   POST /admin/api/recommend/evaluate
++ *     离线评估（时间切分 + 纯 ItemCF 对照，Precision/Recall/NDCG）
++ *
++ *   POST /admin/api/recommend/evaluate/cold-start
++ *     冷启动模拟评估（最早 3 条训练）
+  */
+ @RestController
+ @RequestMapping("/admin/api/recommend")
+@@ -269,43 +272,42 @@ public class AdminRecommendController {
+     // ============================================
+ 
+     /**
+-     * 执行完整的离线评估，返回三种算法的 Precision@K / Recall@K / NDCG@K
++     * 执行完整的离线评估（时间切分，每用户留最后 20% 交互作测试集）。
++     * 使用 POST：该操作会临时删除测试交互，虽然事务结束会回滚，但不应该被 GET 预取或缓存。
+      */
+-    @GetMapping("/evaluate")
++    @PostMapping("/evaluate")
+     public ApiResponse<Map<String, Object>> evaluate() {
+-        long start = System.currentTimeMillis();
+-
+-        List<RecommendationEvaluator.EvalResult> results = evaluator.evaluateAll();
+-
+-        Map<String, Object> response = new LinkedHashMap<>();
+-        response.put("timestamp", new Date().toString());
+-        response.put("method", "Hold-Out (20% 留作测试集)");
+-        response.put("algorithms", results.stream()
+-                .map(RecommendationEvaluator.EvalResult::toMap)
+-                .collect(Collectors.toList()));
+-        response.put("totalMs", System.currentTimeMillis() - start);
+-
+-        return ApiResponse.ok(response);
++        RecommendationEvaluator.EvaluationReport report = evaluator.evaluateAll();
++        return buildEvalResponse(report,
++                "Time-based Hold-Out (每用户按 last_played_at 留最后 20% 交互作测试集, n="
++                        + report.testUsers + ")");
+     }
+ 
+     /**
+-     * 冷启动模拟评估：从活跃用户中每人只留 3 条交互做训练，其余做 ground truth
+-     * 用于验证混合推荐在冷启动场景下是否优于单一 CF
++     * 冷启动模拟评估：每个活跃用户只保留最早 3 条交互做训练，其余做 ground truth。
++     * 用于验证混合推荐在冷启动场景下是否优于单一 CF。
+      */
+-    @GetMapping("/evaluate/cold-start")
++    @PostMapping("/evaluate/cold-start")
+     public ApiResponse<Map<String, Object>> evaluateColdStart() {
+-        long start = System.currentTimeMillis();
+-
+-        List<RecommendationEvaluator.EvalResult> results = evaluator.evaluateColdStart();
++        RecommendationEvaluator.EvaluationReport report = evaluator.evaluateColdStart();
++        return buildEvalResponse(report,
++                "Cold-Start Simulation (保留最早 3 条交互训练, ground truth 上限 5, n="
++                        + report.testUsers + ")");
++    }
+ 
++    private ApiResponse<Map<String, Object>> buildEvalResponse(
++            RecommendationEvaluator.EvaluationReport report, String method) {
+         Map<String, Object> response = new LinkedHashMap<>();
+         response.put("timestamp", new Date().toString());
+-        response.put("method", "Cold-Start Simulation (保留 3 条交互训练, 其余做 ground truth, cap=20)");
+-        response.put("algorithms", results.stream()
++        response.put("method", method);
++        response.put("splitMode", report.splitMode);
++        response.put("vectorAvailable", report.vectorAvailable);
++        response.put("pureItemCf", report.pureItemCf);
++        response.put("testUsers", report.testUsers);
++        response.put("algorithms", report.algorithms.stream()
+                 .map(RecommendationEvaluator.EvalResult::toMap)
+                 .collect(Collectors.toList()));
+-        response.put("totalMs", System.currentTimeMillis() - start);
+-
++        response.put("totalMs", report.durationMs);
+         return ApiResponse.ok(response);
+     }
+ }
+diff --git a/music-recommendation/src/main/java/com/music/recommendation/repository/UserSongInteractionRepository.java b/music-recommendation/src/main/java/com/music/recommendation/repository/UserSongInteractionRepository.java
+index a43317f..34a5cb9 100644
+--- a/music-recommendation/src/main/java/com/music/recommendation/repository/UserSongInteractionRepository.java
++++ b/music-recommendation/src/main/java/com/music/recommendation/repository/UserSongInteractionRepository.java
+@@ -60,6 +60,14 @@ public interface UserSongInteractionRepository extends JpaRepository<UserSongInt
+     @Query("SELECT u FROM UserSongInteraction u WHERE u.songId IN :songIds")
+     List<UserSongInteraction> findBySongIdIn(@Param("songIds") Collection<Long> songIds);
+ 
++    /**
++     * 按主键批量删除交互记录（评估时临时移除测试集用）
++     * clearAutomatically = true 确保删除后同一事务内的后续查询看不到旧实体
++     */
++    @Modifying(clearAutomatically = true, flushAutomatically = true)
++    @Query("DELETE FROM UserSongInteraction u WHERE u.id IN :ids")
++    int deleteByIdIn(@Param("ids") Collection<Long> ids);
++
+     /** 精确计算喜欢/交互过某首歌的独立用户数（物品协同过滤算余弦相似度用） */
+     @Query("SELECT COUNT(DISTINCT u.userId) FROM UserSongInteraction u WHERE u.songId = :songId")
+     long countDistinctUsersBySongId(@Param("songId") Long songId);
+@@ -73,6 +81,17 @@ public interface UserSongInteractionRepository extends JpaRepository<UserSongInt
+            "FROM UserSongInteraction u WHERE u.userId = :userId")
+     Optional<java.time.LocalDateTime> findLastInteractionTime(@Param("userId") Long userId);
+ 
++    /**
++     * ALS 模型指纹：交互总数 + 点赞数 + 最近一次交互时间。
++     * 任意一项变化都说明用户-歌曲矩阵可能变了，模型需要重训。
++     * 返回 [count, likedCount, maxInteractionTime]
++     */
++    @Query(value = "SELECT COUNT(*), " +
++                   "COALESCE(SUM(CASE WHEN is_liked = 1 THEN 1 ELSE 0 END), 0), " +
++                   "MAX(GREATEST(COALESCE(last_played_at, created_at), COALESCE(liked_at, created_at))) " +
++                   "FROM user_song_interactions", nativeQuery = true)
++    Object[] fetchModelFingerprint();
++
+     /**
+      * 原子递增用户-歌曲交互的播放计数，同时更新 last_played_at
+      * 解决多用户并发播放同一首歌时的丢更新问题
+diff --git a/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/AlsRecommender.java b/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/AlsRecommender.java
+index 1ff474b..6fde979 100644
+--- a/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/AlsRecommender.java
++++ b/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/AlsRecommender.java
+@@ -8,6 +8,7 @@ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ import org.springframework.stereotype.Component;
+ 
++import java.time.LocalDateTime;
+ import java.util.*;
+ import java.util.stream.Collectors;
+ 
+@@ -54,6 +55,8 @@ public class AlsRecommender {
+     private static final double IMPLICIT_BASE = 0.1;
+     /** ALS 训练后 top-N 候选数量 */
+     private static final int ALS_CANDIDATE_N = 30;
++    /** 指纹变化后的最小重训间隔，避免每次播放都触发全量重训 */
++    private static final long MIN_RETRAIN_INTERVAL_MS = 60_000L;
+ 
+     private final UserSongInteractionRepository interactionRepository;
+     private final SongRepository songRepository;
+@@ -61,8 +64,10 @@ public class AlsRecommender {
+     private final Object trainLock = new Object();
+     /** 已训练的模型（软引用，GC 可回收） */
+     private volatile AlsModel cachedModel;
+-    /** 上次训练时的交互总数，变化了就重训 */
+-    private volatile long lastInteractionCount = -1;
++    /** 上次训练所用的交互指纹（总数:点赞数:最近交互时间） */
++    private volatile String lastFingerprint;
++    /** 上次训练完成时间（毫秒），用于重训节流 */
++    private volatile long lastTrainAt = 0L;
+ 
+     public AlsRecommender(UserSongInteractionRepository interactionRepository,
+                           SongRepository songRepository) {
+@@ -106,23 +111,73 @@ public class AlsRecommender {
+     /** 获取当前模型（供 Admin 诊断页用） */
+     public AlsModel getModel() { return ensureTrained(); }
+ 
++    /**
++     * 强制丢弃缓存模型。离线评估在临时删改交互数据前后调用，避免把评估子集模型
++     * 带到线上，也避免评估复用线上模型造成数据泄漏。
++     */
++    public void invalidateModel() {
++        synchronized (trainLock) {
++            cachedModel = null;
++            lastFingerprint = null;
++            lastTrainAt = 0L;
++        }
++    }
++
+     // ==================== ALS 训练核心 ====================
+ 
+     private AlsModel ensureTrained() {
+-        long total = interactionRepository.count();
+-        if (cachedModel != null && lastInteractionCount == total) {
++        String fingerprint = loadFingerprint();
++        if (fingerprint != null && fingerprint.equals(lastFingerprint)) {
++            return cachedModel;
++        }
++        // 交互时间每次播放都会变，节流避免全量重训拖垮请求线程
++        if (cachedModel != null
++                && System.currentTimeMillis() - lastTrainAt < MIN_RETRAIN_INTERVAL_MS) {
+             return cachedModel;
+         }
+         synchronized (trainLock) {
+-            if (cachedModel != null && lastInteractionCount == total) {
++            fingerprint = loadFingerprint();
++            if (fingerprint != null && fingerprint.equals(lastFingerprint)) {
++                return cachedModel;
++            }
++            if (cachedModel != null
++                    && System.currentTimeMillis() - lastTrainAt < MIN_RETRAIN_INTERVAL_MS) {
+                 return cachedModel;
+             }
+             cachedModel = train();
+-            lastInteractionCount = total;
++            lastFingerprint = fingerprint;
++            lastTrainAt = System.currentTimeMillis();
+             return cachedModel;
+         }
+     }
+ 
++    /**
++     * 交互指纹 = 总行数 : 点赞行数 : 最近交互时间。
++     * 点赞切换、播放时间更新、新增/删除交互都会改变指纹。
++     */
++    private String loadFingerprint() {
++        Object[] row = interactionRepository.fetchModelFingerprint();
++        if (row == null || row.length < 3) {
++            return "0:0:";
++        }
++        long total = asLong(row[0]);
++        long liked = asLong(row[1]);
++        Object timeValue = row[2];
++        String time = "";
++        if (timeValue instanceof LocalDateTime ldt) {
++            time = ldt.toString();
++        } else if (timeValue instanceof java.sql.Timestamp ts) {
++            time = ts.toLocalDateTime().toString();
++        } else if (timeValue != null) {
++            time = timeValue.toString();
++        }
++        return total + ":" + liked + ":" + time;
++    }
++
++    private static long asLong(Object value) {
++        return value instanceof Number n ? n.longValue() : 0L;
++    }
++
+     /**
+      * ALS 主训练循环
+      */
+diff --git a/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/CollaborativeRecommender.java b/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/CollaborativeRecommender.java
+index ff48c87..b5eaef8 100644
+--- a/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/CollaborativeRecommender.java
++++ b/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/CollaborativeRecommender.java
+@@ -97,6 +97,34 @@ public class CollaborativeRecommender {
+                 .collect(Collectors.toList());
+     }
+ 
++    /**
++     * 纯 ItemCF 推荐（只走物品共现余弦相似度，不融合 UserCF）。
++     * 供离线评估做单一算法对照，避免把 UserCF+ItemCF 的混合结果误标为 ItemCF。
++     */
++    public List<Song> recommendItemCfOnly(Long userId, int limit) {
++        Set<Long> userSongIds = new HashSet<>(interactionRepository.findSongIdsByUserId(userId));
++        if (userSongIds.isEmpty()) {
++            return Collections.emptyList();
++        }
++
++        Map<Long, Double> itemBasedScores = getItemBasedRecommendations(userId, userSongIds, limit);
++        if (itemBasedScores.isEmpty()) {
++            return Collections.emptyList();
++        }
++
++        List<Long> topIds = itemBasedScores.entrySet().stream()
++                .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
++                .limit(limit)
++                .map(Map.Entry::getKey)
++                .collect(Collectors.toList());
++
++        Map<Long, Song> songMap = songRepository.findAllById(topIds).stream()
++                .collect(Collectors.toMap(Song::getId, s -> s, (a, b) -> a));
++        return topIds.stream().map(songMap::get).filter(Objects::nonNull)
++                .peek(s -> s.setReason(SOURCE_ITEM_CF))
++                .collect(Collectors.toList());
++    }
++
+     // ==================== 基于用户的协同过滤 ====================
+ 
+     /**
+diff --git a/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/HybridRecommenderServiceImpl.java b/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/HybridRecommenderServiceImpl.java
+index 0df7726..0f9a972 100644
+--- a/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/HybridRecommenderServiceImpl.java
++++ b/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/HybridRecommenderServiceImpl.java
+@@ -220,12 +220,9 @@ public class HybridRecommenderServiceImpl implements HybridRecommenderService {
+             vec = 0;
+         }
+ 
+-        // === 先拆分 CF 为 CF邻居 + ALS隐因子 ===
+-        double cfRatio = 0.85, alsRatio = 0.15;
+-        if (cfSongs.size() < props.getDynamic().getCfMinResults()) {
+-            cfRatio = 0.95; alsRatio = 0.05;
+-            log.debug("[HybridAdaptive] CF empty, minimize ALS ratio CF:ALS 0.85:0.15 → 0.95:0.05");
+-        }
++        // === 先拆分 CF 为 CF邻居 + ALS隐因子（比例可配置，默认 0 关闭 ALS） ===
++        double alsRatio = Math.max(0.0, Math.min(1.0, props.getAdaptive().getAlsRatio()));
++        double cfRatio = 1.0 - alsRatio;
+         if (alsSongs == null || alsSongs.isEmpty()) {
+             alsRatio = 0.0;
+             cfRatio = 1.0;
+diff --git a/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/RecommendationEvaluator.java b/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/RecommendationEvaluator.java
+index 8defcea..bb2dbd1 100644
+--- a/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/RecommendationEvaluator.java
++++ b/music-recommendation/src/main/java/com/music/recommendation/service/recommendation/RecommendationEvaluator.java
+@@ -6,55 +6,73 @@ import com.music.recommendation.repository.UserSongInteractionRepository;
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
++import org.springframework.transaction.interceptor.TransactionAspectSupport;
+ 
++import java.time.LocalDateTime;
+ import java.util.*;
++import java.util.function.Function;
+ import java.util.stream.Collectors;
+ 
+ /**
+  * 推荐系统离线评估器
+  *
+- * 评估方法：留出法（Hold-Out）
+- *   对每个有交互的活跃用户，随机隐去 20% 的交互作为测试集（ground truth），
+- *   剩余 80% 作为训练集。用训练集生成推荐，然后对比测试集计算指标。
++ * 当前评估协议（v2）：
++ *   1. 活跃用户：按 last_played_at（缺失时回退 liked_at/created_at）升序排序，
++ *      每个用户留最后 20% 的交互作为测试集，其余作为训练集（时间切分，避免随机切分泄漏未来行为）。
++ *   2. 冷启动模拟：每个交互数 ≥ 10 的用户只保留最早 3 条交互作为训练集，
++ *      其余交互中取最早 5 条作为 ground truth，剩余全部移出训练集。
++ *   3. 评估过程在单个事务内完成，结束时强制 rollback，不向线上库提交任何删改。
++ *   4. 输出纯 ItemCF 对照行，避免再把 UserCF+ItemCF 的混合结果标成 ItemCF。
+  *
+- * 评估指标：
+- *   - Precision@K  推荐前 K 首中，用户实际听过的比例（查准率）
+- *   - Recall@K     用户实际听过的歌中，被推荐出来的比例（查全率）
+- *   - NDCG@K       考虑排序位置的归一化折损累积增益（排序质量）
+- *
+- * 注意：评估时为了不污染线上数据，使用内存中的训练集/测试集划分，
+- *       推荐算法需要支持"排除已隐去交互"的上下文。
++ * 指标：
++ *   - Precision@K、Recall@K、NDCG@K
+  */
+ @Service
+ public class RecommendationEvaluator {
+ 
+     private static final Logger log = LoggerFactory.getLogger(RecommendationEvaluator.class);
+ 
+-    /** 测试集比例：20% 交互隐去作为 ground truth */
++    /** 测试集比例：按时间排序后留最后 20% 交互作为 ground truth */
+     private static final double TEST_RATIO = 0.2;
+-    /** 随机种子，保证每次评估结果可复现 */
+-    private static final long RANDOM_SEED = 42L;
++    /** 评估时每个算法生成的候选数量 */
++    private static final int EVAL_TOP_K = 20;
++
++    private static final String SPLIT_TIME_HOLDOUT = "TIME_HOLDOUT_LAST_20PCT";
++    private static final String SPLIT_COLD_START = "COLD_START_EARLIEST_3";
++
++    /** 模拟冷启动：每个用户只保留最早 3 条交互做训练 */
++    private static final int SIM_COLD_START_TRAIN_MAX = 3;
++    /** ground truth 上限：5 首，和活跃用户组约 4-6 首的留出量级一致 */
++    private static final int SIM_COLD_START_GT_CAP = 5;
++    /** 只取交互数 ≥ 10 的用户（保证有足够数据"删"出来做 ground truth） */
++    private static final int SIM_COLD_START_MIN_INTERACTIONS = 10;
++    /** 批量删除时每批的 ID 数量，避免 IN 列表过大 */
++    private static final int DELETE_BATCH_SIZE = 500;
+ 
+     private final UserSongInteractionRepository interactionRepository;
+     private final CollaborativeRecommender cfRecommender;
+     private final AlsRecommender alsRecommender;
+     private final ContentBasedRecommender cbRecommender;
+     private final HybridRecommenderService hybridRecommender;
++    private final VectorRecommender vectorRecommender;
+ 
+     public RecommendationEvaluator(UserSongInteractionRepository interactionRepository,
+                                    CollaborativeRecommender cfRecommender,
+                                    AlsRecommender alsRecommender,
+                                    ContentBasedRecommender cbRecommender,
+-                                   HybridRecommenderService hybridRecommender) {
++                                   HybridRecommenderService hybridRecommender,
++                                   VectorRecommender vectorRecommender) {
+         this.interactionRepository = interactionRepository;
+         this.cfRecommender = cfRecommender;
+         this.alsRecommender = alsRecommender;
+         this.cbRecommender = cbRecommender;
+         this.hybridRecommender = hybridRecommender;
++        this.vectorRecommender = vectorRecommender;
+     }
+ 
+     /**
+-     * 评估结果 DTO
++     * 单个算法的评估结果
+      */
+     public static class EvalResult {
+         public String algorithm;
+@@ -87,80 +105,174 @@ public class RecommendationEvaluator {
+     }
+ 
+     /**
+-     * 执行完整评估：对比三种推荐算法
+-     *
+-     * 方法论（严格防止数据泄漏）：
+-     *   1. 对每个测试用户，识别要"隐去"的交互（测试集）
+-     *   2. 物理删除这些测试交互 + 立即 flush
+-     *   3. 调用推荐算法 → 算法只能看到训练集数据
+-     *   4. 比对结果与测试集，计算 Precision/Recall/NDCG
+-     *   5. 恢复被删除的测试交互（重新 INSERT）
+-     *   6. 对每个算法重复 1~5（因为不同算法推荐结果不同）
++     * 一次评估的完整报告：算法指标 + 评估口径元数据
++     */
++    public static class EvaluationReport {
++        public String splitMode;
++        public boolean vectorAvailable;
++        public boolean pureItemCf;
++        public int testUsers;
++        public long durationMs;
++        public List<EvalResult> algorithms = new ArrayList<>();
++    }
++
++    /**
++     * 活跃用户时间切分评估。
+      *
+-     * @return 各算法评估结果列表
++     * 事务说明：评估期间删除的测试交互不会提交，方法结束时强制 rollback；
++     * 其他会话在默认隔离级别下看不到未提交删除，线上数据保持不变。
+      */
+-    public List<EvalResult> evaluateAll() {
++    @Transactional(rollbackFor = Exception.class)
++    public EvaluationReport evaluateAll() {
+         long start = System.currentTimeMillis();
++        EvaluationReport report = buildReport(SPLIT_TIME_HOLDOUT);
++
++        try {
++            List<UserSongInteraction> allInteractions = interactionRepository.findAll();
++            if (allInteractions.isEmpty()) {
++                log.warn("[Evaluator] 无交互数据，无法评估");
++                report.durationMs = System.currentTimeMillis() - start;
++                return report;
++            }
+ 
+-        // 1. 获取所有活跃用户的交互数据
+-        List<UserSongInteraction> allInteractions = interactionRepository.findAll();
+-        if (allInteractions.isEmpty()) {
+-            log.warn("[Evaluator] 无交互数据，无法评估");
+-            return Collections.emptyList();
+-        }
++            Map<Long, List<UserSongInteraction>> userInteractions = groupByUser(allInteractions);
++            Map<Long, Set<Long>> testSets = new LinkedHashMap<>();
++            List<Long> toRemoveIds = new ArrayList<>();
+ 
+-        // 2. 按用户分组
+-        Map<Long, List<UserSongInteraction>> userInteractions = allInteractions.stream()
+-                .collect(Collectors.groupingBy(UserSongInteraction::getUserId));
++            for (Map.Entry<Long, List<UserSongInteraction>> entry : userInteractions.entrySet()) {
++                List<UserSongInteraction> interactions = entry.getValue();
++                if (interactions.size() < 3) continue;
+ 
+-        // 3. 对每个用户划分训练集/测试集
+-        Random random = new Random(RANDOM_SEED);
+-        Map<Long, Set<Long>> testSets = new HashMap<>();
++                HoldoutSplit split = splitTimeHoldout(interactions);
++                if (split.testSongIds.isEmpty()) continue;
+ 
+-        for (Map.Entry<Long, List<UserSongInteraction>> entry : userInteractions.entrySet()) {
+-            Long userId = entry.getKey();
+-            List<UserSongInteraction> interactions = entry.getValue();
+-            if (interactions.size() < 3) continue;
++                testSets.put(entry.getKey(), split.testSongIds);
++                toRemoveIds.addAll(split.toRemoveIds);
++            }
+ 
+-            List<Long> songIds = interactions.stream()
+-                    .map(UserSongInteraction::getSongId)
+-                    .distinct()
+-                    .collect(Collectors.toList());
+-            Collections.shuffle(songIds, random);
++            if (testSets.isEmpty()) {
++                log.warn("[Evaluator] 没有足够的活跃用户用于评估");
++                report.durationMs = System.currentTimeMillis() - start;
++                return report;
++            }
+ 
+-            int testSize = Math.max(1, (int) (songIds.size() * TEST_RATIO));
+-            testSets.put(userId, new HashSet<>(songIds.subList(0, testSize)));
++            log.info("[Evaluator] 时间切分完成：{} 个用户，平均每用户隐去 {} 首歌",
++                    testSets.size(),
++                    testSets.values().stream().mapToInt(Set::size).average().orElse(0));
++
++            deleteInBatches(toRemoveIds);
++            interactionRepository.flush();
++            // 评估必须基于临时删改后的训练集训练，不能复用线上模型
++            invalidateAlsQuietly();
++
++            List<EvalResult> results = new ArrayList<>();
++            results.add(evaluateAlgorithm("协同过滤 (UserCF+ItemCF)", testSets,
++                    uid -> cfRecommender.recommend(uid, EVAL_TOP_K)));
++            results.add(evaluateAlgorithm("纯 ItemCF (物品共现)", testSets,
++                    uid -> cfRecommender.recommendItemCfOnly(uid, EVAL_TOP_K)));
++            results.add(evaluateAlgorithm("ALS 矩阵分解", testSets,
++                    uid -> alsRecommender.recommend(uid, EVAL_TOP_K)));
++            results.add(evaluateAlgorithm("内容推荐", testSets,
++                    uid -> cbRecommender.recommend(uid, EVAL_TOP_K)));
++            results.add(evaluateAlgorithm("混合推荐", testSets,
++                    uid -> hybridRecommender.recommend(uid, EVAL_TOP_K)));
++
++            report.algorithms = results;
++            report.testUsers = testSets.size();
++            report.durationMs = System.currentTimeMillis() - start;
++
++            log.info("[Evaluator] 评估完成，总耗时 {} ms", report.durationMs);
++            return report;
++        } finally {
++            invalidateAlsQuietly();
++            markRollbackOnly();
+         }
++    }
+ 
+-        if (testSets.isEmpty()) {
+-            log.warn("[Evaluator] 没有足够的活跃用户用于评估");
+-            return Collections.emptyList();
+-        }
++    /**
++     * 冷启动模拟评估：每个活跃用户只保留最早 3 条交互做训练，
++     * 其余交互中取最早 5 条作为 ground truth，并全部移出训练集。
++     */
++    @Transactional(rollbackFor = Exception.class)
++    public EvaluationReport evaluateColdStart() {
++        long start = System.currentTimeMillis();
++        EvaluationReport report = buildReport(SPLIT_COLD_START);
++
++        try {
++            List<UserSongInteraction> allInteractions = interactionRepository.findAll();
++            if (allInteractions.isEmpty()) {
++                log.warn("[Evaluator-Cold] 无交互数据");
++                report.durationMs = System.currentTimeMillis() - start;
++                return report;
++            }
+ 
+-        log.info("[Evaluator] 划分完成：{} 个用户，平均每用户隐去 {} 首歌",
+-                testSets.size(),
+-                testSets.values().stream().mapToInt(Set::size).average().orElse(0));
++            Map<Long, List<UserSongInteraction>> userInteractions = groupByUser(allInteractions);
++            Map<Long, Set<Long>> groundTruthSets = new LinkedHashMap<>();
++            List<Long> toRemoveIds = new ArrayList<>();
+ 
+-        // 4. 分别评估四种算法（每个算法独立做删除-推荐-恢复循环）
+-        List<EvalResult> results = new ArrayList<>();
+-        results.add(evaluateAlgorithm("协同过滤", testSets, uid -> cfRecommender.recommend(uid, 20)));
+-        results.add(evaluateAlgorithm("ALS 矩阵分解", testSets, uid -> alsRecommender.recommend(uid, 20)));
+-        results.add(evaluateAlgorithm("内容推荐", testSets, uid -> cbRecommender.recommend(uid, 20)));
+-        results.add(evaluateAlgorithm("混合推荐", testSets, uid -> hybridRecommender.recommend(uid, 20)));
++            for (Map.Entry<Long, List<UserSongInteraction>> entry : userInteractions.entrySet()) {
++                List<UserSongInteraction> interactions = entry.getValue();
++                if (interactions.size() < SIM_COLD_START_MIN_INTERACTIONS) continue;
+ 
+-        long totalMs = System.currentTimeMillis() - start;
+-        log.info("[Evaluator] 评估完成，总耗时 {} ms", totalMs);
++                ColdStartSplit split = splitColdStart(interactions);
++                if (split.groundTruthSongIds.isEmpty()) continue;
+ 
+-        return results;
++                groundTruthSets.put(entry.getKey(), split.groundTruthSongIds);
++                toRemoveIds.addAll(split.toRemoveIds);
++            }
++
++            if (groundTruthSets.isEmpty()) {
++                log.warn("[Evaluator-Cold] 没有足够的活跃用户模拟冷启动");
++                report.durationMs = System.currentTimeMillis() - start;
++                return report;
++            }
++
++            log.info("[Evaluator-Cold] 冷启动模拟：{} 个用户，每人保留最早 3 条训练，平均 ground truth {} 首",
++                    groundTruthSets.size(),
++                    groundTruthSets.values().stream().mapToInt(Set::size).average().orElse(0));
++
++            deleteInBatches(toRemoveIds);
++            interactionRepository.flush();
++            invalidateAlsQuietly();
++
++            List<EvalResult> results = new ArrayList<>();
++            results.add(evaluateAlgorithm("协同过滤 (UserCF+ItemCF)", groundTruthSets,
++                    uid -> cfRecommender.recommend(uid, EVAL_TOP_K)));
++            results.add(evaluateAlgorithm("纯 ItemCF (物品共现)", groundTruthSets,
++                    uid -> cfRecommender.recommendItemCfOnly(uid, EVAL_TOP_K)));
++            results.add(evaluateAlgorithm("ALS 矩阵分解", groundTruthSets,
++                    uid -> alsRecommender.recommend(uid, EVAL_TOP_K)));
++            results.add(evaluateAlgorithm("内容推荐", groundTruthSets,
++                    uid -> cbRecommender.recommend(uid, EVAL_TOP_K)));
++            results.add(evaluateAlgorithm("混合推荐", groundTruthSets,
++                    uid -> hybridRecommender.recommend(uid, EVAL_TOP_K)));
++
++            report.algorithms = results;
++            report.testUsers = groundTruthSets.size();
++            report.durationMs = System.currentTimeMillis() - start;
++
++            log.info("[Evaluator-Cold] 冷启动评估完成，总耗时 {} ms", report.durationMs);
++            return report;
++        } finally {
++            invalidateAlsQuietly();
++            markRollbackOnly();
++        }
++    }
++
++    private EvaluationReport buildReport(String splitMode) {
++        EvaluationReport report = new EvaluationReport();
++        report.splitMode = splitMode;
++        report.vectorAvailable = vectorRecommender != null && vectorRecommender.isAvailable();
++        report.pureItemCf = true;
++        return report;
+     }
+ 
+     /**
+-     * 评估单个算法 — 严格隔离测试集
+-     * 对每个测试用户：删除测试交互 → 调用推荐 → 恢复交互 → 计算指标
++     * 评估单个算法。训练集已在进入本方法前准备好，这里只做推荐与指标计算。
+      */
+     private EvalResult evaluateAlgorithm(String algoName,
+                                          Map<Long, Set<Long>> testSets,
+-                                         java.util.function.Function<Long, List<Song>> recommender) {
++                                         Function<Long, List<Song>> recommender) {
+         long start = System.currentTimeMillis();
+ 
+         double sumPrecision5 = 0, sumPrecision10 = 0;
+@@ -175,26 +287,18 @@ public class RecommendationEvaluator {
+             Set<Long> groundTruth = entry.getValue();
+             if (groundTruth.isEmpty()) continue;
+ 
+-            // ===== 关键步骤：临时删除测试交互，确保算法只看到训练集 =====
+-            List<UserSongInteraction> deleted = deleteTestInteractions(userId, groundTruth);
+-
+             List<Song> recommended;
+             try {
+-                // 让 Spring Data JPA flush 到 DB，确保后续查询看不到被删除的行
+-                interactionRepository.flush();
+                 recommended = recommender.apply(userId);
++                if (recommended == null) recommended = Collections.emptyList();
+             } catch (Exception e) {
+                 log.warn("[Evaluator] 算法 {} 对用户 {} 推荐异常: {}", algoName, userId, e.getMessage());
+                 recommended = Collections.emptyList();
+-            } finally {
+-                // ===== 恢复被删除的测试交互 =====
+-                restoreInteractions(deleted);
+-                interactionRepository.flush();
+             }
+ 
+-            // 提取推荐歌曲 ID
+             List<Long> recommendedIds = recommended.stream()
+                     .map(Song::getId)
++                    .filter(Objects::nonNull)
+                     .collect(Collectors.toList());
+ 
+             sumPrecision5 += precisionAt(recommendedIds, groundTruth, 5);
+@@ -226,26 +330,160 @@ public class RecommendationEvaluator {
+ 
+     // ==================== 数据隔离辅助方法 ====================
+ 
++    private Map<Long, List<UserSongInteraction>> groupByUser(List<UserSongInteraction> interactions) {
++        return interactions.stream().collect(Collectors.groupingBy(
++                UserSongInteraction::getUserId, LinkedHashMap::new, Collectors.toList()));
++    }
++
+     /**
+-     * 删除指定用户的测试交互（user_id + song_id 匹配），返回被删除的记录用于恢复
++     * 临时删除指定 ID 的交互。调用方必须在事务中执行，并在结束时 rollback。
+      */
+-    private List<UserSongInteraction> deleteTestInteractions(Long userId, Set<Long> songIds) {
+-        List<UserSongInteraction> toDelete = new ArrayList<>();
+-        for (Long sid : songIds) {
+-            interactionRepository.findByUserIdAndSongId(userId, sid).ifPresent(toDelete::add);
++    private void deleteInBatches(Collection<Long> ids) {
++        if (ids == null || ids.isEmpty()) return;
++
++        List<Long> uniqueIds = ids.stream()
++                .filter(Objects::nonNull)
++                .distinct()
++                .collect(Collectors.toList());
++
++        for (int i = 0; i < uniqueIds.size(); i += DELETE_BATCH_SIZE) {
++            int end = Math.min(i + DELETE_BATCH_SIZE, uniqueIds.size());
++            interactionRepository.deleteByIdIn(uniqueIds.subList(i, end));
+         }
+-        if (!toDelete.isEmpty()) {
+-            interactionRepository.deleteAll(toDelete);
++        log.info("[Evaluator] 临时移除 {} 条交互（事务结束回滚）", uniqueIds.size());
++    }
++
++    private void invalidateAlsQuietly() {
++        if (alsRecommender == null) return;
++        try {
++            alsRecommender.invalidateModel();
++        } catch (Exception e) {
++            log.debug("[Evaluator] ALS 模型失效失败: {}", e.getMessage());
+         }
+-        return toDelete;
+     }
+ 
+     /**
+-     * 恢复被删除的交互（重新保存）
++     * 标记当前事务回滚。评估只读，任何临时删除都必须在结束时撤销。
+      */
+-    private void restoreInteractions(List<UserSongInteraction> deleted) {
+-        if (!deleted.isEmpty()) {
+-            interactionRepository.saveAll(deleted);
++    private void markRollbackOnly() {
++        try {
++            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
++        } catch (RuntimeException e) {
++            // 单元测试直接调用时没有事务上下文，或事务已结束；都无需再标记
++            log.debug("[Evaluator] 跳过 rollback-only 标记: {}", e.getMessage());
++        }
++    }
++
++    // ==================== 时间切分辅助方法 ====================
++
++    /**
++     * 交互的有效时间：优先 last_played_at，缺失时回退 liked_at，再回退 created_at。
++     */
++    static LocalDateTime effectiveTime(UserSongInteraction interaction) {
++        if (interaction == null) return LocalDateTime.MIN;
++        if (interaction.getLastPlayedAt() != null) return interaction.getLastPlayedAt();
++        if (interaction.getLikedAt() != null) return interaction.getLikedAt();
++        if (interaction.getCreatedAt() != null) return interaction.getCreatedAt();
++        return LocalDateTime.MIN;
++    }
++
++    /**
++     * 留出条数：四舍五入 20%，至少 1 条，且必须给训练集至少留 1 条。
++     */
++    static int holdoutSize(int total) {
++        if (total <= 1) return 0;
++        return Math.max(1, Math.min(total - 1, (int) Math.round(total * TEST_RATIO)));
++    }
++
++    static List<UserSongInteraction> sortByEffectiveTime(Collection<UserSongInteraction> interactions) {
++        List<UserSongInteraction> sorted = new ArrayList<>(interactions);
++        sorted.sort(Comparator
++                .comparing(RecommendationEvaluator::effectiveTime)
++                .thenComparing(it -> it.getId() == null ? Long.MAX_VALUE : it.getId()));
++        return sorted;
++    }
++
++    /**
++     * 时间切分：最后一个 holdoutSize 条交互作为测试集。
++     */
++    static HoldoutSplit splitTimeHoldout(List<UserSongInteraction> interactions) {
++        List<UserSongInteraction> sorted = sortByEffectiveTime(interactions);
++        int holdout = holdoutSize(sorted.size());
++        if (holdout <= 0) {
++            return new HoldoutSplit(sorted, List.of(), Set.of(), List.of());
++        }
++
++        int trainEnd = sorted.size() - holdout;
++        List<UserSongInteraction> train = new ArrayList<>(sorted.subList(0, trainEnd));
++        List<UserSongInteraction> test = new ArrayList<>(sorted.subList(trainEnd, sorted.size()));
++
++        Set<Long> testSongIds = test.stream()
++                .map(UserSongInteraction::getSongId)
++                .filter(Objects::nonNull)
++                .collect(Collectors.toCollection(LinkedHashSet::new));
++        List<Long> toRemoveIds = test.stream()
++                .map(UserSongInteraction::getId)
++                .filter(Objects::nonNull)
++                .collect(Collectors.toList());
++
++        return new HoldoutSplit(train, test, testSongIds, toRemoveIds);
++    }
++
++    /**
++     * 冷启动切分：最早 3 条作为训练集；其余交互中取最早 5 条作为 ground truth，
++     * 但所有非训练交互都要从训练库中移除，避免推荐器看到 ground truth。
++     */
++    static ColdStartSplit splitColdStart(List<UserSongInteraction> interactions) {
++        List<UserSongInteraction> sorted = sortByEffectiveTime(interactions);
++        int trainCount = Math.min(SIM_COLD_START_TRAIN_MAX, Math.max(0, sorted.size() - 1));
++
++        List<UserSongInteraction> train = new ArrayList<>(sorted.subList(0, trainCount));
++        List<UserSongInteraction> remaining = new ArrayList<>(sorted.subList(trainCount, sorted.size()));
++        List<UserSongInteraction> groundTruth = remaining.size() > SIM_COLD_START_GT_CAP
++                ? new ArrayList<>(remaining.subList(0, SIM_COLD_START_GT_CAP))
++                : new ArrayList<>(remaining);
++
++        Set<Long> groundTruthSongIds = groundTruth.stream()
++                .map(UserSongInteraction::getSongId)
++                .filter(Objects::nonNull)
++                .collect(Collectors.toCollection(LinkedHashSet::new));
++        List<Long> toRemoveIds = remaining.stream()
++                .map(UserSongInteraction::getId)
++                .filter(Objects::nonNull)
++                .collect(Collectors.toList());
++
++        return new ColdStartSplit(train, groundTruth, groundTruthSongIds, toRemoveIds);
++    }
++
++    /** 活跃用户时间切分结果 */
++    static final class HoldoutSplit {
++        final List<UserSongInteraction> train;
++        final List<UserSongInteraction> test;
++        final Set<Long> testSongIds;
++        final List<Long> toRemoveIds;
++
++        HoldoutSplit(List<UserSongInteraction> train, List<UserSongInteraction> test,
++                     Set<Long> testSongIds, List<Long> toRemoveIds) {
++            this.train = train;
++            this.test = test;
++            this.testSongIds = testSongIds;
++            this.toRemoveIds = toRemoveIds;
++        }
++    }
++
++    /** 冷启动模拟切分结果 */
++    static final class ColdStartSplit {
++        final List<UserSongInteraction> train;
++        final List<UserSongInteraction> groundTruth;
++        final Set<Long> groundTruthSongIds;
++        final List<Long> toRemoveIds;
++
++        ColdStartSplit(List<UserSongInteraction> train, List<UserSongInteraction> groundTruth,
++                       Set<Long> groundTruthSongIds, List<Long> toRemoveIds) {
++            this.train = train;
++            this.groundTruth = groundTruth;
++            this.groundTruthSongIds = groundTruthSongIds;
++            this.toRemoveIds = toRemoveIds;
+         }
+     }
+ 
+@@ -312,159 +550,4 @@ public class RecommendationEvaluator {
+         if (idcg == 0) return 0.0;
+         return dcg / idcg;
+     }
+-
+-    // ==================== 冷启动模拟评估 ====================
+-
+-    /** 模拟冷启动：每个活跃用户只留 3 条交互做训练 */
+-    private static final int SIM_COLD_START_TRAIN_MAX = 3;
+-    /** ground truth 上限：5 首，和老用户评估的 20% 留出量级一致（约 4-6 首），保证指标可比 */
+-    private static final int SIM_COLD_START_GT_CAP = 5;
+-    /** 只取交互数 ≥ 10 的用户（保证有足够数据"删"出来做 ground truth） */
+-    private static final int SIM_COLD_START_MIN_INTERACTIONS = 10;
+-
+-    /**
+-     * 模拟冷启动评估：取活跃用户，每人只留 1-3 条交互做训练集，其余做 ground truth
+-     *
+-     * 方法论：
+-     *   1. 取所有交互数 ≥ 10 的活跃用户（保证 ground truth ≥ 7 首）
+-     *   2. 对每个用户，随机挑 3 条交互"保留"（模拟新用户只有 3 次交互）
+-     *   3. 其余全部删除 + flush（推荐器只能看到 3 条）
+-     *   4. 调推荐 → 比对 ground truth → 恢复被删除的交互
+-     *
+-     * 预期：CF 在只有 3 条交互时邻居极少，表现最差；
+-     *       CB 靠风格/歌手相似度不依赖邻居；
+-     *       Hybrid 自动切到冷启动档位（CF 5% / CB 45%）应该最优
+-     */
+-    public List<EvalResult> evaluateColdStart() {
+-        long start = System.currentTimeMillis();
+-
+-        // 1. 获取全部交互
+-        List<UserSongInteraction> allInteractions = interactionRepository.findAll();
+-        if (allInteractions.isEmpty()) {
+-            log.warn("[Evaluator-Cold] 无交互数据");
+-            return Collections.emptyList();
+-        }
+-
+-        // 2. 按用户分组，只保留交互数 ≥ 10 的活跃用户
+-        Random random = new Random(RANDOM_SEED + 999L);
+-        Map<Long, List<UserSongInteraction>> userInteractions = allInteractions.stream()
+-                .collect(Collectors.groupingBy(UserSongInteraction::getUserId));
+-
+-        // 3. 对每个活跃用户：留 min(3, size-7) 条做训练 → 其余做 ground truth
+-        Map<Long, Set<Long>> groundTruthSets = new LinkedHashMap<>();
+-
+-        for (Map.Entry<Long, List<UserSongInteraction>> entry : userInteractions.entrySet()) {
+-            Long userId = entry.getKey();
+-            List<UserSongInteraction> interactions = entry.getValue();
+-            int total = interactions.size();
+-            if (total < SIM_COLD_START_MIN_INTERACTIONS) continue;
+-
+-            List<Long> songIds = interactions.stream()
+-                    .map(UserSongInteraction::getSongId)
+-                    .distinct()
+-                    .collect(Collectors.toList());
+-            Collections.shuffle(songIds, random);
+-
+-            // 训练集：最多 3 条（模拟冷启动）
+-            int trainSize = Math.min(SIM_COLD_START_TRAIN_MAX, songIds.size() - 1);
+-            // ground truth：删掉训练集剩下的，最多 20 条
+-            List<Long> gtList = songIds.subList(trainSize, songIds.size());
+-            if (gtList.size() > SIM_COLD_START_GT_CAP) {
+-                gtList = gtList.subList(0, SIM_COLD_START_GT_CAP);
+-            }
+-            groundTruthSets.put(userId, new HashSet<>(gtList));
+-        }
+-
+-        if (groundTruthSets.isEmpty()) {
+-            log.warn("[Evaluator-Cold] 没有足够的活跃用户模拟冷启动");
+-            return Collections.emptyList();
+-        }
+-
+-        // 4. 复用 evaluateAlgorithm 但反向：删训练集以外的（即删 ground truth 保留训练集）
+-        //    但 evaluateAlgorithm 的语义是"删掉 ground truth → 让推荐器只看到训练集"
+-        //    所以 groundTruthSets 就是我们要"删掉"的集合！直接复用。
+-
+-        log.info("[Evaluator-Cold] 冷启动模拟：{} 个用户，每人保留 1-3 条训练，平均 ground truth {} 首",
+-                groundTruthSets.size(),
+-                groundTruthSets.values().stream().mapToInt(Set::size).average().orElse(0));
+-
+-        List<EvalResult> results = new ArrayList<>();
+-        results.add(evaluateAlgorithmCold("协同过滤 (冷启动模拟)", groundTruthSets, uid -> cfRecommender.recommend(uid, 20)));
+-        results.add(evaluateAlgorithmCold("ALS 矩阵分解 (冷启动模拟)", groundTruthSets, uid -> alsRecommender.recommend(uid, 20)));
+-        results.add(evaluateAlgorithmCold("内容推荐 (冷启动模拟)", groundTruthSets, uid -> cbRecommender.recommend(uid, 20)));
+-        results.add(evaluateAlgorithmCold("混合推荐 (冷启动模拟)", groundTruthSets, uid -> hybridRecommender.recommend(uid, 20)));
+-
+-        long totalMs = System.currentTimeMillis() - start;
+-        log.info("[Evaluator-Cold] 冷启动评估完成，总耗时 {} ms", totalMs);
+-
+-        return results;
+-    }
+-
+-    /**
+-     * 冷启动专用评估：复用删除-推荐-恢复，但加保护确保训练集不为空
+-     */
+-    private EvalResult evaluateAlgorithmCold(String algoName,
+-                                             Map<Long, Set<Long>> groundTruthSets,
+-                                             java.util.function.Function<Long, List<Song>> recommender) {
+-        long start = System.currentTimeMillis();
+-
+-        double sumPrecision5 = 0, sumPrecision10 = 0;
+-        double sumRecall5 = 0, sumRecall10 = 0;
+-        double sumNdcg5 = 0, sumNdcg10 = 0;
+-        int validUsers = 0;
+-
+-        log.info("[Evaluator-Cold] 开始评估: {}", algoName);
+-
+-        for (Map.Entry<Long, Set<Long>> entry : groundTruthSets.entrySet()) {
+-            Long userId = entry.getKey();
+-            Set<Long> gtSongIds = entry.getValue();
+-            if (gtSongIds.isEmpty()) continue;
+-
+-            // ===== 删除 ground truth 交互，保留训练集（1-3 条）=====
+-            List<UserSongInteraction> deleted = deleteTestInteractions(userId, gtSongIds);
+-
+-            List<Song> recommended;
+-            try {
+-                interactionRepository.flush();
+-                recommended = recommender.apply(userId);
+-            } catch (Exception e) {
+-                log.warn("[Evaluator-Cold] {} 用户 {} 异常: {}", algoName, userId, e.getMessage());
+-                recommended = Collections.emptyList();
+-            } finally {
+-                restoreInteractions(deleted);
+-                interactionRepository.flush();
+-            }
+-
+-            // 提取推荐结果
+-            List<Long> recommendedIds = recommended.stream()
+-                    .map(Song::getId)
+-                    .collect(Collectors.toList());
+-
+-            Set<Long> groundTruth = new HashSet<>(gtSongIds);
+-            sumPrecision5 += precisionAt(recommendedIds, groundTruth, 5);
+-            sumPrecision10 += precisionAt(recommendedIds, groundTruth, 10);
+-            sumRecall5 += recallAt(recommendedIds, groundTruth, 5);
+-            sumRecall10 += recallAt(recommendedIds, groundTruth, 10);
+-            sumNdcg5 += ndcgAt(recommendedIds, groundTruth, 5);
+-            sumNdcg10 += ndcgAt(recommendedIds, groundTruth, 10);
+-            validUsers++;
+-        }
+-
+-        EvalResult result = new EvalResult();
+-        result.algorithm = algoName;
+-        result.testUsers = validUsers;
+-
+-        if (validUsers > 0) {
+-            result.precisionAt5 = sumPrecision5 / validUsers;
+-            result.precisionAt10 = sumPrecision10 / validUsers;
+-            result.recallAt5 = sumRecall5 / validUsers;
+-            result.recallAt10 = sumRecall10 / validUsers;
+-            result.ndcgAt5 = sumNdcg5 / validUsers;
+-            result.ndcgAt10 = sumNdcg10 / validUsers;
+-        }
+-        result.durationMs = System.currentTimeMillis() - start;
+-
+-        log.info("[Evaluator-Cold] {} 完成: {}", algoName, result.toMap());
+-        return result;
+-    }
+ }
+diff --git a/music-recommendation/src/main/resources/application.yml b/music-recommendation/src/main/resources/application.yml
+index 2c50797..205268e 100644
+--- a/music-recommendation/src/main/resources/application.yml
++++ b/music-recommendation/src/main/resources/application.yml
+@@ -157,65 +157,69 @@ spring:
+       spec: "maximumSize=1000, expireAfterWrite=300s, recordStats"
+ 
+ # ==================== 自适应推荐权重配置 ====================
+-# 按用户交互数量分档，动态调整 CF/CB/热度/探索 四路权重
++# 按用户交互数量分档，动态调整 CF/CB/热度/探索/向量 权重
+ # minInteractions 表示该档的"最少交互数"，按升序排列
+-# 每档权重总和应接近 1.0
++# 每档权重总和应为 1.0
+ #
+-# === 数据驱动的权重设计（基于冷启动评估 2026-10-02） ===
+-# ItemCF（基于物品共现余弦相似度）在只有 3 次交互时 NDCG@10=0.590
+-# 远胜内容推荐 NDCG@10=0.432 — ItemCF 对目标用户冷启动鲁棒！
+-# 只有真 0 次交互时 ItemCF 才无能为力（没有种子歌）
+-# 因此把原档 0 拆成 0a(0次真冷启动) + 0b(1-3次近冷启动)
++# === 2026-12-14 MySQL 新基线后的重标定 ===
++# 活跃场景: 混合 NDCG@5 0.451 vs CF 0.435，但 P@5 0.372 vs 0.377；
++#           说明 CF 信号应再提权、ALS 应关闭（ALS NDCG@5 仅 0.063）。
++# 冷启动:   混合 P@5 0.130 vs 纯内容 0.153；CF/ItemCF 仅 0.070/0.065。
++#           说明 1-3 档应继续以 CB 为主，降低探索、关闭 ALS。
++# 探索:     Top-5 场景统一压到 0.02~0.05，避免随机噪声挤占前排。
++# ALS:      adaptive.als-ratio 默认 0.0（关闭）；如需保留可设 0.03~0.05。
+ #
+ recommender:
+   adaptive:
+     enabled: true                        # 关闭则回退固定权重
+     cold-start-hot-ratio: 0.5            # 冷启动: 热门占比
++    als-ratio: 0.0                       # CF 权重中分给 ALS 的比例（0 表示关闭 ALS）
+     tiers:
+-      # 档0a: 真冷启动 (0 次交互) — ItemCF 无能为力，纯 CB+热度
++      # 档0: 真冷启动 (0 次交互) — 纯 CB+热度，不启用 CF
+       # 注: Hybrid 在 interactionCount==0 时直接走 getColdStartRecommendations() 跳过此档
+       - min-interactions: 0
+         cf: 0.00
+-        cb: 0.45
+-        popularity: 0.35
+-        explore: 0.20
+-        vector: 0.00                 # 0 次交互无用户向量，自动退化为热门
+-      # 档0b: 近冷启动 (1-3 次交互) — ItemCF 已可工作（3 首种子歌找共现）
+-      # 数据驱动: CF 在 3 次交互下 N@10=0.590 远超 CB 0.432
++        cb: 0.50
++        popularity: 0.45
++        explore: 0.05
++        vector: 0.00
++      # 档1: 近冷启动 (1-3 次交互) — 内容主导，CF/探索保留极小权重
++      # 依据: 冷启动纯内容 P@5 0.153，原始混合 0.130；CB 0.60 时混合 P@5 0.150。
++      # 补 Node2Vec 后给向量 0.02，让六路在冷启动也真正参与，CB 从 0.70 让出 0.02。
+       - min-interactions: 1
+-        cf: 0.25
+-        cb: 0.38
+-        popularity: 0.20
+-        explore: 0.15
+-        vector: 0.02                 # Node2Vec 辅助信号（从 cb 切 0.02）
+-      # 档1: 稀疏用户 (4-10 次) — ItemCF 更强，CF 升至 30%
++        cf: 0.03
++        cb: 0.68
++        popularity: 0.25
++        explore: 0.02
++        vector: 0.02
++      # 档2: 稀疏用户 (4-10 次) — CF 与 CB 平衡
+       - min-interactions: 4
+-        cf: 0.30
+-        cb: 0.28
+-        popularity: 0.22
+-        explore: 0.16
+-        vector: 0.04                 # Node2Vec 开始稳定贡献
+-      # 档2: 普通用户 (11-30 次) — CF 主导趋势
++        cf: 0.40
++        cb: 0.27
++        popularity: 0.18
++        explore: 0.05
++        vector: 0.10
++      # 档3: 普通用户 (11-30 次) — CF 主导
+       - min-interactions: 11
+-        cf: 0.45
+-        cb: 0.18
++        cf: 0.52
++        cb: 0.19
+         popularity: 0.17
+-        explore: 0.10
+-        vector: 0.10                 # Node2Vec 稳定贡献
+-      # 档3: 活跃用户 (31-100 次) — CF 强势
++        explore: 0.04
++        vector: 0.08
++      # 档4: 活跃用户 (31-100 次) — CF 强势
+       - min-interactions: 31
+-        cf: 0.55
++        cf: 0.58
+         cb: 0.15
+-        popularity: 0.12
+-        explore: 0.08
+-        vector: 0.10                 # Node2Vec 辅助
+-      # 档4: 专家用户 (100+ 次) — CF 强势 + 低探索
++        popularity: 0.15
++        explore: 0.03
++        vector: 0.09
++      # 档5: 专家用户 (100+ 次) — CF 强势 + 低探索
+       - min-interactions: 101
+         cf: 0.60
+-        cb: 0.12
+-        popularity: 0.10
+-        explore: 0.08
+-        vector: 0.10                 # Node2Vec 辅助（从 cf 切 0.05）
++        cb: 0.10
++        popularity: 0.16
++        explore: 0.02
++        vector: 0.12
+   # 动态调整因子（额外权重修正，叠加到基础档权重上）
+   dynamic:
+     cf-empty-penalty: 0.3         # CF 返回 < N 首时，CF 权重 × (1 - penalty)
+diff --git a/music-recommendation/src/main/resources/templates/admin/recommend.html b/music-recommendation/src/main/resources/templates/admin/recommend.html
+index b2564d5..ba330c6 100644
+--- a/music-recommendation/src/main/resources/templates/admin/recommend.html
++++ b/music-recommendation/src/main/resources/templates/admin/recommend.html
+@@ -2,6 +2,8 @@
+ <html xmlns:th="http://www.thymeleaf.org">
+ <head>
+     <meta charset="UTF-8">
++    <meta name="_csrf" th:content="${_csrf != null ? _csrf.token : ''}">
++    <meta name="_csrf_header" th:content="${_csrf != null ? _csrf.headerName : ''}">
+     <title>推荐引擎诊断</title>
+     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+@@ -313,10 +315,18 @@ function renderEvalResult(data, chartId, tableId, chartVar) {
+     return chartVar;
+ }
+ 
++function postJson(url) {
++    const token = document.querySelector('meta[name="_csrf"]')?.content;
++    const header = document.querySelector('meta[name="_csrf_header"]')?.content;
++    const headers = { 'Accept': 'application/json' };
++    if (token && header) headers[header] = token;
++    return fetch(url, { method: 'POST', headers });
++}
++
+ function runEvaluate() {
+     const btn = event.target;
+     btn.disabled = true; btn.textContent = '⏳ 评估中...';
+-    fetch(`${apiBase}/evaluate`)
++    postJson(`${apiBase}/evaluate`)
+         .then(r => r.json())
+         .then(r => {
+             btn.disabled = false; btn.textContent = '⚡ 离线评估';
+@@ -329,7 +339,7 @@ function runEvaluate() {
+ function runColdStart() {
+     const btn = event.target;
+     btn.disabled = true; btn.textContent = '⏳ 冷启动中...';
+-    fetch(`${apiBase}/evaluate/cold-start`)
++    postJson(`${apiBase}/evaluate/cold-start`)
+         .then(r => r.json())
+         .then(r => {
+             btn.disabled = false; btn.textContent = '🧊 冷启动评估';
+diff --git a/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorMetricTest.java b/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorMetricTest.java
+index a71a9ee..94551b7 100644
+--- a/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorMetricTest.java
++++ b/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorMetricTest.java
+@@ -28,7 +28,7 @@ class RecommendationEvaluatorMetricTest {
+ 
+     @BeforeEach
+     void setUp() {
+-        evaluator = new RecommendationEvaluator(interactionRepository, null, null, null, null);
++        evaluator = new RecommendationEvaluator(interactionRepository, null, null, null, null, null);
+     }
+ 
+     // ==================== Precision@K ====================
+diff --git a/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorReportTest.java b/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorReportTest.java
+new file mode 100644
+index 0000000..0af0126
+--- /dev/null
++++ b/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorReportTest.java
+@@ -0,0 +1,89 @@
++package com.music.recommendation.service.recommendation;
++
++import com.music.recommendation.entity.Song;
++import com.music.recommendation.entity.UserSongInteraction;
++import com.music.recommendation.repository.UserSongInteractionRepository;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.DisplayName;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.extension.ExtendWith;
++import org.mockito.Mock;
++import org.mockito.junit.jupiter.MockitoExtension;
++
++import java.time.LocalDateTime;
++import java.util.ArrayList;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.anyCollection;
++import static org.mockito.Mockito.*;
++
++/**
++ * 评估编排单元测试：验证时间切分、纯 ItemCF 对照行和响应元数据。
++ * 不启动 Spring 事务，只验证编排与返回结构；真实回滚行为需 MySQL 集成验证。
++ */
++@ExtendWith(MockitoExtension.class)
++class RecommendationEvaluatorReportTest {
++
++    @Mock UserSongInteractionRepository interactionRepository;
++    @Mock CollaborativeRecommender cfRecommender;
++    @Mock AlsRecommender alsRecommender;
++    @Mock ContentBasedRecommender cbRecommender;
++    @Mock HybridRecommenderService hybridRecommender;
++    @Mock VectorRecommender vectorRecommender;
++
++    private RecommendationEvaluator evaluator;
++
++    @BeforeEach
++    void setUp() {
++        evaluator = new RecommendationEvaluator(interactionRepository, cfRecommender,
++                alsRecommender, cbRecommender, hybridRecommender, vectorRecommender);
++    }
++
++    @Test
++    @DisplayName("evaluateAll - 输出纯 ItemCF 行与 splitMode/vectorAvailable/pureItemCf")
++    void evaluateAll_reportsPureItemCfAndMetadata() {
++        LocalDateTime base = LocalDateTime.of(2026, 1, 1, 10, 0);
++        List<UserSongInteraction> interactions = new ArrayList<>();
++        for (int i = 1; i <= 6; i++) {
++            UserSongInteraction it = new UserSongInteraction();
++            it.setId((long) i);
++            it.setUserId(1L);
++            it.setSongId(100L + i);
++            it.setPlayCount(1);
++            it.setLastPlayedAt(base.plusDays(i));
++            interactions.add(it);
++        }
++
++        when(interactionRepository.findAll()).thenReturn(interactions);
++        when(interactionRepository.deleteByIdIn(anyCollection())).thenReturn(1);
++        when(vectorRecommender.isAvailable()).thenReturn(true);
++
++        List<Song> songs = List.of(song(106L), song(105L), song(104L));
++        when(cfRecommender.recommend(1L, 20)).thenReturn(songs);
++        when(cfRecommender.recommendItemCfOnly(1L, 20)).thenReturn(songs);
++        when(alsRecommender.recommend(1L, 20)).thenReturn(songs);
++        when(cbRecommender.recommend(1L, 20)).thenReturn(songs);
++        when(hybridRecommender.recommend(1L, 20)).thenReturn(songs);
++
++        RecommendationEvaluator.EvaluationReport report = evaluator.evaluateAll();
++
++        assertEquals("TIME_HOLDOUT_LAST_20PCT", report.splitMode);
++        assertTrue(report.vectorAvailable);
++        assertTrue(report.pureItemCf);
++        assertEquals(1, report.testUsers);
++        assertEquals(5, report.algorithms.size());
++        assertTrue(report.algorithms.stream()
++                .anyMatch(a -> a.algorithm.contains("纯 ItemCF")));
++        verify(interactionRepository).deleteByIdIn(anyCollection());
++        verify(cfRecommender).recommendItemCfOnly(1L, 20);
++    }
++
++    private Song song(long id) {
++        Song s = new Song();
++        s.setId(id);
++        s.setTitle("song-" + id);
++        s.setArtist("artist");
++        return s;
++    }
++}
+diff --git a/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorSplitTest.java b/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorSplitTest.java
+new file mode 100644
+index 0000000..159e40f
+--- /dev/null
++++ b/music-recommendation/src/test/java/com/music/recommendation/service/recommendation/RecommendationEvaluatorSplitTest.java
+@@ -0,0 +1,120 @@
++package com.music.recommendation.service.recommendation;
++
++import com.music.recommendation.entity.UserSongInteraction;
++import org.junit.jupiter.api.DisplayName;
++import org.junit.jupiter.api.Test;
++
++import java.time.LocalDateTime;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++/**
++ * 评估切分逻辑单元测试
++ *
++ * 覆盖：
++ *   1. 有效时间优先 last_played_at，缺失时回退 liked_at / created_at
++ *   2. 时间切分留最后 N 条，且训练集至少保留 1 条
++ *   3. 冷启动只保留最早 3 条训练，ground truth 截断为 5，其余全部移出训练集
++ */
++class RecommendationEvaluatorSplitTest {
++
++    private static final LocalDateTime DAY1 = LocalDateTime.of(2026, 1, 1, 10, 0);
++
++    private UserSongInteraction interaction(long id, long songId, LocalDateTime playedAt) {
++        UserSongInteraction it = new UserSongInteraction();
++        it.setId(id);
++        it.setUserId(1L);
++        it.setSongId(songId);
++        it.setPlayCount(1);
++        it.setIsLiked(false);
++        it.setLastPlayedAt(playedAt);
++        return it;
++    }
++
++    @Test
++    @DisplayName("有效时间 - 优先 last_played_at")
++    void effectiveTime_prefersLastPlayedAt() {
++        UserSongInteraction it = interaction(1L, 101L, DAY1);
++        it.setLikedAt(DAY1.plusDays(2));
++        it.setCreatedAt(DAY1.minusDays(3));
++
++        assertEquals(DAY1, RecommendationEvaluator.effectiveTime(it));
++    }
++
++    @Test
++    @DisplayName("有效时间 - 无播放时间时回退 liked_at，再回退 created_at")
++    void effectiveTime_fallbacks() {
++        UserSongInteraction it = interaction(1L, 101L, null);
++        it.setLikedAt(DAY1.plusDays(1));
++        it.setCreatedAt(DAY1);
++        assertEquals(DAY1.plusDays(1), RecommendationEvaluator.effectiveTime(it));
++
++        it.setLikedAt(null);
++        assertEquals(DAY1, RecommendationEvaluator.effectiveTime(it));
++
++        it.setCreatedAt(null);
++        assertEquals(LocalDateTime.MIN, RecommendationEvaluator.effectiveTime(it));
++    }
++
++    @Test
++    @DisplayName("留出条数 - 20% 四舍五入，至少 1 条且训练集不为空")
++    void holdoutSize_rules() {
++        assertEquals(0, RecommendationEvaluator.holdoutSize(1));
++        assertEquals(1, RecommendationEvaluator.holdoutSize(2));
++        assertEquals(1, RecommendationEvaluator.holdoutSize(3));
++        assertEquals(2, RecommendationEvaluator.holdoutSize(10));
++        assertEquals(4, RecommendationEvaluator.holdoutSize(20));
++    }
++
++    @Test
++    @DisplayName("时间切分 - 测试集是 last_played_at 最晚的 N 条")
++    void timeHoldout_takesLatest() {
++        List<UserSongInteraction> interactions = new ArrayList<>();
++        // 故意打乱输入顺序
++        for (int day = 5; day >= 1; day--) {
++            interactions.add(interaction(day, 100 + day, DAY1.plusDays(day)));
++        }
++        Collections.shuffle(interactions);
++
++        RecommendationEvaluator.HoldoutSplit split =
++                RecommendationEvaluator.splitTimeHoldout(interactions);
++
++        // 5 条交互 → 留 1 条，应该是第 5 天（songId=105）
++        assertEquals(1, split.test.size());
++        assertEquals(105L, split.test.get(0).getSongId());
++        assertEquals(4, split.train.size());
++        assertEquals(105L, split.testSongIds.iterator().next());
++        assertEquals(List.of(5L), split.toRemoveIds);
++    }
++
++    @Test
++    @DisplayName("冷启动切分 - 最早 3 条训练，ground truth 上限 5，其余全部移出")
++    void coldStart_keepsEarliestThree() {
++        List<UserSongInteraction> interactions = new ArrayList<>();
++        for (int day = 1; day <= 10; day++) {
++            interactions.add(interaction(day, 200 + day, DAY1.plusDays(day)));
++        }
++        Collections.shuffle(interactions);
++
++        RecommendationEvaluator.ColdStartSplit split =
++                RecommendationEvaluator.splitColdStart(interactions);
++
++        // 训练集：第 1-3 天
++        assertEquals(3, split.train.size());
++        assertEquals(List.of(1L, 2L, 3L),
++                split.train.stream().map(UserSongInteraction::getId).sorted().toList());
++
++        // ground truth：第 4-8 天（上限 5）
++        assertEquals(5, split.groundTruth.size());
++        assertEquals(List.of(4L, 5L, 6L, 7L, 8L),
++                split.groundTruth.stream().map(UserSongInteraction::getId).sorted().toList());
++
++        // 非训练交互全部移出：第 4-10 天，共 7 条
++        assertEquals(7, split.toRemoveIds.size());
++        assertEquals(List.of(4L, 5L, 6L, 7L, 8L, 9L, 10L),
++                split.toRemoveIds.stream().sorted().toList());
++    }
++}
+diff --git a/scripts/fetch_eval_6way.py b/scripts/fetch_eval_6way.py
+index dae333e..314b171 100644
+--- a/scripts/fetch_eval_6way.py
++++ b/scripts/fetch_eval_6way.py
+@@ -2,8 +2,11 @@
+ """
+ fetch_eval_6way.py — 调 admin 评估端点，保存六路真实评估数据到 docs/
+ 
+-用法：python scripts/fetch_eval_6way.py
+-前提：后端运行在 http://localhost:8080
++评估端点已改为 POST（评估会临时删改交互，事务结束回滚），需携带管理员 Token。
++
++用法：ADMIN_CSRF_TOKEN=<后台页面 _csrf.token> python scripts/fetch_eval_6way.py
++前提：后端运行在 http://localhost:8080，且 /tmp/admin_token.txt 中已有管理员 Token
++      （/admin/** 仍受 CSRF 保护，Token 可从后台页面 meta[name=_csrf] 获取）
+ 输出：docs/eval-holdout-6way.json + docs/eval-cold-start-6way.json
+ """
+ import json
+@@ -15,13 +18,19 @@ BASE = "http://localhost:8080"
+ DOCS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs")
+ 
+ 
+-def authed_get(path, timeout=300):
++def authed_post(path, timeout=300):
+     token_path = os.path.join(tempfile.gettempdir(), "admin_token.txt")
+     with open(token_path, encoding="ascii") as f:
+         token = f.read().strip()
++    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
++    csrf = os.environ.get("ADMIN_CSRF_TOKEN", "").strip()
++    if csrf:
++        headers["X-CSRF-TOKEN"] = csrf
+     req = urllib.request.Request(
+         BASE + path,
+-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
++        data=b"",
++        method="POST",
++        headers=headers,
+     )
+     with urllib.request.urlopen(req, timeout=timeout) as resp:
+         return json.loads(resp.read().decode("utf-8"))
+@@ -34,12 +43,14 @@ def main():
+     ]
+     for name, path in jobs:
+         print(f"[fetch] {path} ...", flush=True)
+-        body = authed_get(path)
++        body = authed_post(path)
+         out = os.path.join(DOCS, f"{name}.json")
+         with open(out, "w", encoding="utf-8") as f:
+             json.dump(body, f, ensure_ascii=False, indent=2)
+         d = body["data"]
+-        print(f"  saved -> {out}  totalMs={d['totalMs']}")
++        print(f"  saved -> {out}  totalMs={d['totalMs']}  "
++              f"splitMode={d.get('splitMode')}  vectorAvailable={d.get('vectorAvailable')}  "
++              f"pureItemCf={d.get('pureItemCf')}")
+         for a in d["algorithms"]:
+             print(
+                 f"  {a['algorithm']:24s} "
+diff --git a/scripts/quick_eval.py b/scripts/quick_eval.py
+index bfac39e..0a8af51 100644
+--- a/scripts/quick_eval.py
++++ b/scripts/quick_eval.py
+@@ -1,12 +1,20 @@
+-"""快速评估：调 admin/api/recommend/evaluate 两个端点，提取核心指标"""
+-import json, sys, time
++"""快速评估：POST 调 admin/api/recommend/evaluate 两个端点，提取核心指标。
++
++评估接口已改为 POST（评估事务结束回滚，不落库）。/admin/** 仍受 CSRF 保护，
++如遇 403，请把后台页面 meta[name=_csrf] 的 token 放入 ADMIN_CSRF_TOKEN 环境变量。
++"""
++import json, os, sys, time
+ from urllib.request import urlopen, Request
+ from urllib.error import HTTPError
+ 
+-def get(path, timeout=180):
++def post(path, timeout=180):
+     url = f"http://localhost:8080{path}"
+     try:
+-        req = Request(url, headers={"Accept": "application/json"})
++        headers = {"Accept": "application/json"}
++        csrf = os.environ.get("ADMIN_CSRF_TOKEN", "").strip()
++        if csrf:
++            headers["X-CSRF-TOKEN"] = csrf
++        req = Request(url, data=b"", method="POST", headers=headers)
+         with urlopen(req, timeout=timeout) as resp:
+             return resp.status, json.loads(resp.read().decode("utf-8"))
+     except HTTPError as e:
+@@ -15,14 +23,17 @@ def get(path, timeout=180):
+         return None, str(e)
+ 
+ t0 = time.time()
+-print(f"[eval] Hold-Out 20% 全量评估 ... ", flush=True)
+-code, body = get("/admin/api/recommend/evaluate", timeout=180)
++print(f"[eval] 时间切分 Hold-Out 全量评估 ... ", flush=True)
++code, body = post("/admin/api/recommend/evaluate", timeout=180)
+ t1 = time.time()
+ print(f"  → HTTP {code}, 耗时 {t1-t0:.1f}s", flush=True)
+ 
+ if code == 200 and body:
+     data = body.get("data", {})
+     print(f"\n方法: {data.get('method', 'N/A')}")
++    print(f"splitMode: {data.get('splitMode', 'N/A')}  "
++          f"vectorAvailable: {data.get('vectorAvailable', 'N/A')}  "
++          f"pureItemCf: {data.get('pureItemCf', 'N/A')}")
+     print(f"总耗时: {data.get('totalMs', '?')} ms\n")
+     for alg in data.get("algorithms", []):
+         name = alg.get("algorithm", "?")
+@@ -37,13 +48,16 @@ if code == 200 and body:
+ 
+ t0 = time.time()
+ print(f"\n[eval] Cold-Start 冷启动模拟 ... ", flush=True)
+-code2, body2 = get("/admin/api/recommend/evaluate/cold-start", timeout=180)
++code2, body2 = post("/admin/api/recommend/evaluate/cold-start", timeout=180)
+ t1 = time.time()
+ print(f"  → HTTP {code2}, 耗时 {t1-t0:.1f}s", flush=True)
+ 
+ if code2 == 200 and body2:
+     data = body2.get("data", {})
+     print(f"\n方法: {data.get('method', 'N/A')}")
++    print(f"splitMode: {data.get('splitMode', 'N/A')}  "
++          f"vectorAvailable: {data.get('vectorAvailable', 'N/A')}  "
++          f"pureItemCf: {data.get('pureItemCf', 'N/A')}")
+     print(f"总耗时: {data.get('totalMs', '?')} ms\n")
+     for alg in data.get("algorithms", []):
+         name = alg.get("algorithm", "?")
+diff --git a/scripts/train_node2vec.py b/scripts/train_node2vec.py
+index 27a67c7..f683158 100644
+--- a/scripts/train_node2vec.py
++++ b/scripts/train_node2vec.py
+@@ -14,8 +14,9 @@ Node2Vec 异构图推荐 — 离线训练脚本
+     Song ──BELONGS_TO──▶ Genre
+     Song ──BY──▶ Artist
+ 
+-依赖安装（第一次跑）：
+-    pip install pymysql networkx node2vec numpy
++依赖安装（第一次跑，建议 Python 3.12，numpy/gensim 有现成 wheel）：
++    pip install "setuptools<81" pymysql networkx node2vec numpy
++    # node2vec 0.4.3 仍依赖 pkg_resources，setuptools>=81 已移除，需锁 <81
+ 
+ 用法：
+     # 默认连接 localhost:3306/music_recommendation，自动跑全流程

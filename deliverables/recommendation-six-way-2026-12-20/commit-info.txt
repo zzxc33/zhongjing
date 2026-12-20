@@ -1,0 +1,9 @@
+workspace branch: trae/agent-44325d7fe766b8d3
+workspace HEAD: d99827e
+clean branch: optimization/six-way-eval
+clean commit: 3ccb8c5
+base main: 7b773d4
+relationship: 1 ahead / 0 behind main; clean tree == workspace HEAD tree
+push: attempted fast-forward to main; failed due missing GitHub credentials; no force push
+patch: optimization-net.diff
+zip: zhongjing-six-way-2026-12-20.zip

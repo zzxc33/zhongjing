@@ -1,0 +1,220 @@
+{
+  "generatedAt": "2026-12-20",
+  "dataset": {
+    "songs": 143,
+    "users": 45,
+    "activeUsers": 43,
+    "interactions": 1002,
+    "likes": 293,
+    "songVectors": 143,
+    "vectorDimMin": 128,
+    "vectorDimMax": 128
+  },
+  "interactionChecksum": {
+    "rows": 1002,
+    "sumId": 502503,
+    "crc32": 2186229098934,
+    "unchangedBeforeAfter": true
+  },
+  "active": {
+    "metadata": {
+      "splitMode": "TIME_HOLDOUT_LAST_20PCT",
+      "vectorAvailable": true,
+      "pureItemCf": true,
+      "testUsers": 43
+    },
+    "runs": 3,
+    "means": {
+      "协同过滤 (UserCF+ItemCF)": {
+        "precision@5": 0.377,
+        "precision@10": 0.24,
+        "recall@5": 0.41,
+        "recall@10": 0.51,
+        "ndcg@5": 0.435,
+        "ndcg@10": 0.487
+      },
+      "纯 ItemCF (物品共现)": {
+        "precision@5": 0.367,
+        "precision@10": 0.242,
+        "recall@5": 0.403,
+        "recall@10": 0.523,
+        "ndcg@5": 0.429,
+        "ndcg@10": 0.491
+      },
+      "ALS 矩阵分解": {
+        "precision@5": 0.056,
+        "precision@10": 0.049,
+        "recall@5": 0.064,
+        "recall@10": 0.106,
+        "ndcg@5": 0.063,
+        "ndcg@10": 0.085
+      },
+      "内容推荐": {
+        "precision@5": 0.349,
+        "precision@10": 0.209,
+        "recall@5": 0.377,
+        "recall@10": 0.447,
+        "ndcg@5": 0.418,
+        "ndcg@10": 0.452
+      },
+      "混合推荐": {
+        "precision@5": 0.386,
+        "precision@10": 0.252,
+        "recall@5": 0.4257,
+        "recall@10": 0.541,
+        "ndcg@5": 0.4697,
+        "ndcg@10": 0.5297
+      }
+    },
+    "totalMs": [
+      12349,
+      8956,
+      8141
+    ]
+  },
+  "coldStart": {
+    "metadata": {
+      "splitMode": "COLD_START_EARLIEST_3",
+      "vectorAvailable": true,
+      "pureItemCf": true,
+      "testUsers": 43
+    },
+    "runs": 3,
+    "means": {
+      "协同过滤 (UserCF+ItemCF)": {
+        "precision@5": 0.07,
+        "precision@10": 0.049,
+        "recall@5": 0.07,
+        "recall@10": 0.098,
+        "ndcg@5": 0.075,
+        "ndcg@10": 0.09
+      },
+      "纯 ItemCF (物品共现)": {
+        "precision@5": 0.065,
+        "precision@10": 0.049,
+        "recall@5": 0.065,
+        "recall@10": 0.098,
+        "ndcg@5": 0.071,
+        "ndcg@10": 0.088
+      },
+      "ALS 矩阵分解": {
+        "precision@5": 0.042,
+        "precision@10": 0.03,
+        "recall@5": 0.042,
+        "recall@10": 0.06,
+        "ndcg@5": 0.042,
+        "ndcg@10": 0.052
+      },
+      "内容推荐": {
+        "precision@5": 0.153,
+        "precision@10": 0.142,
+        "recall@5": 0.153,
+        "recall@10": 0.284,
+        "ndcg@5": 0.164,
+        "ndcg@10": 0.233
+      },
+      "混合推荐": {
+        "precision@5": 0.1503,
+        "precision@10": 0.1427,
+        "recall@5": 0.1503,
+        "recall@10": 0.2853,
+        "ndcg@5": 0.1553,
+        "ndcg@10": 0.2287
+      }
+    },
+    "totalMs": [
+      1104,
+      1307,
+      1375
+    ]
+  },
+  "sixWay": {
+    "vectorAvailable": true,
+    "vectorRecommenderLoaded": "143/143"
+  },
+  "git": {
+    "workspaceBranch": "trae/agent-44325d7fe766b8d3",
+    "workspaceHead": "d99827e",
+    "cleanBranch": "optimization/six-way-eval",
+    "cleanCommit": "3ccb8c5",
+    "baseMain": "7b773d4",
+    "relationship": "clean branch is 1 commit ahead of main, 0 behind; tree identical to workspace HEAD",
+    "push": "attempted fast-forward to main; failed: no GitHub credentials (terminal prompts disabled); no force push",
+    "patch": "deliverables/recommendation-six-way-2026-12-20/optimization-net.diff",
+    "zip": "deliverables/recommendation-six-way-2026-12-20/zhongjing-six-way-2026-12-20.zip"
+  },
+  "comparison": {
+    "previous5WayHybrid": {
+      "active": {
+        "precision@5": 0.381,
+        "precision@10": 0.245,
+        "recall@5": 0.421,
+        "recall@10": 0.526,
+        "ndcg@5": 0.458,
+        "ndcg@10": 0.512
+      },
+      "coldStart": {
+        "precision@5": 0.149,
+        "precision@10": 0.141,
+        "recall@5": 0.149,
+        "recall@10": 0.281,
+        "ndcg@5": 0.153,
+        "ndcg@10": 0.225
+      }
+    },
+    "deltaVs5WayHybrid": {
+      "active": {
+        "precision@5": 0.005,
+        "precision@10": 0.007,
+        "recall@5": 0.0047,
+        "recall@10": 0.015,
+        "ndcg@5": 0.0117,
+        "ndcg@10": 0.0177
+      },
+      "coldStart": {
+        "precision@5": 0.0013,
+        "precision@10": 0.0017,
+        "recall@5": 0.0013,
+        "recall@10": 0.0043,
+        "ndcg@5": 0.0023,
+        "ndcg@10": 0.0037
+      }
+    },
+    "originalBaselineHybrid": {
+      "active": {
+        "precision@5": 0.372,
+        "precision@10": 0.26,
+        "recall@5": 0.409,
+        "recall@10": 0.559,
+        "ndcg@5": 0.451,
+        "ndcg@10": 0.526
+      },
+      "coldStart": {
+        "precision@5": 0.13,
+        "precision@10": 0.13,
+        "recall@5": 0.13,
+        "recall@10": 0.26,
+        "ndcg@5": 0.135,
+        "ndcg@10": 0.207
+      }
+    },
+    "deltaVsOriginalHybrid": {
+      "active": {
+        "precision@5": 0.014,
+        "precision@10": -0.008,
+        "recall@5": 0.0167,
+        "recall@10": -0.018,
+        "ndcg@5": 0.0187,
+        "ndcg@10": 0.0037
+      },
+      "coldStart": {
+        "precision@5": 0.0203,
+        "precision@10": 0.0127,
+        "recall@5": 0.0203,
+        "recall@10": 0.0253,
+        "ndcg@5": 0.0203,
+        "ndcg@10": 0.0217
+      }
+    }
+  }
+}
