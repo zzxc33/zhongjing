@@ -273,7 +273,7 @@
       <tr><td>ALS：20 轮 / 8 维 / λ=0.1</td><td>5.2</td><td><span class="mono">AlsRecommender</span>（ITERATIONS / LATENT_DIM / REG_LAMBDA）</td></tr>
       <tr><td>内容：流派 0.5 / 艺术家 0.4 / 专辑 0.1</td><td>2.3；5.2</td><td><span class="mono">ContentBasedRecommender</span></td></tr>
       <tr><td>冷启动 热门 50% + 探索 50%</td><td>2.4；4.3.1</td><td><span class="mono">cold-start-hot-ratio: 0.5</span></td></tr>
-      <tr><td>43 个单元测试（17+11+15，3 个测试类）</td><td>6.2；7.1</td><td>src/test（与 testUsers 的 43 无关）</td></tr>
+      <tr><td>49 个单元测试（3 个测试类）</td><td>6.2；7.1</td><td>src/test（3 个测试类）</td></tr>
       <tr><td>8 个实体 / 8 张表（含 comment、comment_likes）</td><td>4.2 实体关系图</td><td><span class="mono">schema.sql</span>：users / songs / playlists / playlist_songs / user_song_interactions / comments / comment_likes / song_vectors</td></tr>
       <tr><td>57 个 Java 文件 / 16 个 Controller</td><td>5.1</td><td><span class="mono">src/main/java</span>；16 个 <span class="mono">*Controller.java</span></td></tr>
       <tr><td>缓存 1000 条 / 300 秒</td><td>4.1（表 3.1 为目标值）</td><td><span class="mono">application.yml</span>：maximumSize=1000, expireAfterWrite=300s</td></tr>
@@ -301,7 +301,7 @@
       <tr><td>"冷启动混合更好"</td><td>"冷启动阶段内容信号主导，混合与纯内容基本持平"</td><td>表 6.3 的实测结果</td></tr>
       <tr><td>"混合领先很多"</td><td>"领先 0.009–0.043，胜在六项方向一致"</td><td>不要在幅度上夸大</td></tr>
       <tr><td>"用 JWT 鉴权"</td><td>"UUID Token，服务端内存校验，无签名"</td><td>论文 2.1 明确否定了 JWT 自包含解析</td></tr>
-      <tr><td>"43 个测试用户等于 43 个单元测试"</td><td>"testUsers = 43；单元测试是 43 个用例（17+11+15）"</td><td>两者只是数字巧合</td></tr>
+      <tr><td>"把 testUsers 的 43 当成单元测试数量"</td><td>"testUsers = 43；单元测试是 49 个用例"</td><td>两者无关，数量已不同</td></tr>
       <tr><td>"响应时间 500ms 已实测达标"</td><td>"500ms 是设计目标，命中缓存时明显更快"</td><td>论文没有给出系统压测表</td></tr>
       <tr><td>"六档权重是算法学出来的"</td><td>"经验初值 + 结合本库人工调参，未做网格搜索"</td><td>论文 4.3.1 如实描述</td></tr>
       <tr><td>"系统支持海量曲库"</td><td>"当前 143 首，百万级需改离线预计算"</td><td>论文 7.2 第一条不足</td></tr>
