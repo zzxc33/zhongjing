@@ -14,8 +14,9 @@ Node2Vec 异构图推荐 — 离线训练脚本
     Song ──BELONGS_TO──▶ Genre
     Song ──BY──▶ Artist
 
-依赖安装（第一次跑）：
-    pip install pymysql networkx node2vec numpy
+依赖安装（第一次跑，建议 Python 3.12，numpy/gensim 有现成 wheel）：
+    pip install "setuptools<81" pymysql networkx node2vec numpy
+    # node2vec 0.4.3 仍依赖 pkg_resources，setuptools>=81 已移除，需锁 <81
 
 用法：
     # 默认连接 localhost:3306/music_recommendation，自动跑全流程
