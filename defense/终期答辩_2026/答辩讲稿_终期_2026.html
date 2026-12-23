@@ -196,7 +196,7 @@
   <div class="script-block">
     <div class="slot"><span class="no">12</span><span class="tm">7:40</span></div>
     <div>
-      <div class="say">评估做了两组协议。数据集是 45 名用户、143 首歌曲、<b>1002 条隐式交互、293 条点赞</b>，其中 43 人活跃。<b>第一组是 TIME_HOLDOUT_LAST_20PCT</b>：按时间取每位用户最后 20% 交互作测试集，评估时临时删除再生成 Top-20，保证训练看不到测试数据，参与 43 人。<b>第二组是 COLD_START_EARLIEST_3</b>：每位用户只保留最早 3 条交互作训练、其余作真值，同样 43 人。指标用 P@K、R@K 和 NDCG@K，K 取 5 和 10。环境是 Windows 11、JDK 22、Spring Boot 3.2、MySQL 8.0；功能测试覆盖 8 个歌单和 143 首歌曲，<em>3 个测试类、49 个用例全部通过</em>。</div>
+      <div class="say">评估做了两组协议。数据集是 45 名用户、143 首歌曲、<b>1002 条隐式交互、293 条点赞</b>，其中 43 人活跃。<b>第一组是 TIME_HOLDOUT_LAST_20PCT</b>：按时间取每位用户最后 20% 交互作测试集，评估时临时删除再生成 Top-20，保证训练看不到测试数据，参与 43 人。<b>第二组是 COLD_START_EARLIEST_3</b>：每位用户只保留最早 3 条交互作训练、其余作真值，同样 43 人。指标用 P@K、R@K 和 NDCG@K，K 取 5 和 10。环境是 Windows 11、JDK 17、Spring Boot 3.2、MySQL 8.0；功能测试覆盖 8 个歌单和 143 首歌曲，<em>3 个测试类、49 个用例全部通过</em>。</div>
     </div>
   </div>
 
