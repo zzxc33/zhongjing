@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "文本类小模型评测 Bench 样本",
+  "description": "JSONL 每行一个对象。同一 subset 内标签体系必须一致。",
+  "type": "object",
+  "required": ["id", "task", "subset", "difficulty", "input", "gold"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "全局唯一标识，建议前缀区分任务：cls-/ext-/gen-/dlg-"
+    },
+    "task": {
+      "enum": ["classification", "extraction", "generation", "dialog"],
+      "description": "任务族：分类质检 / 信息抽取 / 生成改写 / 多轮对话"
+    },
+    "subset": {
+      "type": "string",
+      "description": "场景或子集名，如“音乐评论情感”“工单字段抽取”“歌单文案生成”"
+    },
+    "difficulty": {
+      "enum": ["easy", "medium", "hard"],
+      "description": "难度分层，用于分维度分析"
+    },
+    "input": {
+      "type": "string",
+      "description": "单轮输入文本；多轮对话时填最后一轮用户输入，完整上下文放 messages"
+    },
+    "messages": {
+      "type": "array",
+      "description": "仅 dialog 任务使用，完整多轮上下文",
+      "items": {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {
+          "role": { "enum": ["system", "user", "assistant"] },
+          "content": { "type": "string" }
+        }
+      }
+    },
+    "gold": {
+      "type": "object",
+      "description": "标准答案，结构随 task 变化，见下方各分支说明",
+      "oneOf": [
+        {
+          "title": "classification",
+          "required": ["label"],
+          "properties": {
+            "label": { "type": "string", "description": "单标签任务的主标签" },
+            "labels": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "多标签任务的标签集合"
+            }
+          }
+        },
+        {
+          "title": "extraction",
+          "properties": {
+            "entities": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["text", "type"],
+                "properties": {
+                  "text": { "type": "string" },
+                  "type": { "type": "string" },
+                  "start": { "type": "integer" },
+                  "end": { "type": "integer" }
+                }
+              }
+            },
+            "fields": {
+              "type": "object",
+              "description": "字段抽取任务的标准值，缺失填 null"
+            }
+          }
+        },
+        {
+          "title": "generation",
+          "properties": {
+            "reference": { "type": "string", "description": "参考输出，用于 ROUGE 等辅助指标" },
+            "key_points": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "必须覆盖的关键信息点。脚本按字面子串匹配，建议写成输出中应原样出现的词；需要语义判定的放到 Judge 环节"
+            },
+            "constraints": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "硬约束，如“不超过60字”“不使用感叹号”"
+            }
+          }
+        },
+        {
+          "title": "dialog",
+          "properties": {
+            "must_include": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "最后一轮回复必须包含的内容"
+            },
+            "must_not": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "最后一轮回复禁止出现的内容"
+            },
+            "reference": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "rubric": {
+      "type": "object",
+      "description": "生成任务评分细则，维度 -> 权重，总分需与权重和一致",
+      "properties": {
+        "faithful": { "type": "number" },
+        "relevant": { "type": "number" },
+        "format": { "type": "number" },
+        "fluency": { "type": "number" }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "source": { "type": "string", "description": "badcase / 合成 / 业务语料" },
+        "created_at": { "type": "string" },
+        "contamination_checked": { "type": "boolean" },
+        "note": { "type": "string" }
+      }
+    }
+  }
+}

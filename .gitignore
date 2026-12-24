@@ -96,3 +96,9 @@ music-recommendation/src/main/resources/static/audio/
 thesis_formulas_check.pdf
 *.pre-format-fix.*
 *.pre-formulas_*
+
+# ==================== 临时渲染/工作目录 ====================
+_render_tmp/
+.workbuddy/
+__pycache__/
+*.pyc
